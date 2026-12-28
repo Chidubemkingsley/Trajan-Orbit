@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trajan-Orbit Console</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Manrope:wght@600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#f4f3ef;--fg:#121418;--muted:#747880;--card:#fff;--border:#e3e4e5;--soft:#ebeae5;--stellar:#6b7cff;--live:#20b486;--danger:#b42318;--sans:"DM Sans",system-ui,sans-serif;--display:Manrope,system-ui,sans-serif;--mono:"JetBrains Mono",ui-monospace,Menlo,monospace}
+*{box-sizing:border-box}html,body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 var(--sans);-webkit-font-smoothing:antialiased}a{color:inherit}button,input{font:inherit;color:inherit}:focus-visible{outline:2px solid var(--stellar);outline-offset:3px}
+.wrap{max-width:1120px;margin:auto;padding:20px 18px 72px}header{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:8px 4px 24px}.brand{display:flex;align-items:center;gap:10px;text-decoration:none;font-family:var(--display);font-weight:700;letter-spacing:.08em}.orbit{width:34px;height:34px;border:1.5px solid var(--fg);border-radius:50%;position:relative}.orbit:before{content:"";position:absolute;width:46px;height:14px;border:1.5px solid var(--stellar);border-radius:50%;left:-7px;top:9px;transform:rotate(-35deg)}.orbit:after{content:"";position:absolute;width:6px;height:6px;border-radius:50%;background:var(--stellar);right:-1px;top:5px}.context{display:flex;align-items:center;gap:10px;flex-wrap:wrap;color:var(--muted);font-size:13px}.live{display:inline-flex;align-items:center;gap:7px}.live:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--live);box-shadow:0 0 0 3px #20b48622}.addr{font-family:var(--mono);font-size:12px;text-decoration:none}
+nav{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:6px;background:var(--soft);border-radius:22px;margin-bottom:12px}nav button{min-height:52px;border:0;background:transparent;border-radius:16px;color:var(--muted);cursor:pointer;text-align:left;padding:8px 16px;display:flex;flex-direction:column}nav button span:first-child{font-size:10px;text-transform:uppercase;letter-spacing:.08em}nav button span:last-child{font-family:var(--display);font-weight:700;font-size:15px}nav button[aria-selected=true]{background:var(--card);color:var(--fg);box-shadow:0 1px 2px #0000000d}
+.card{background:var(--card);border:1px solid var(--border);border-radius:22px;padding:22px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:12px}.two{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(280px,1fr);gap:12px}.stat-label,h2{font-size:12px;text-transform:uppercase;letter-spacing:.08em;font-weight:700;color:var(--muted);margin:0 0 12px}.value{font-family:var(--mono);font-size:34px;font-weight:500;letter-spacing:-.03em}.sub{font-size:13px;color:var(--muted);margin-top:5px}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:12px 8px;border-bottom:1px solid var(--border);white-space:nowrap}th{font-size:12px;color:var(--muted);font-weight:500}tr:last-child td{border-bottom:0}.mono{font-family:var(--mono);font-size:13px}.tablewrap{overflow-x:auto}.num{text-align:right}.row{cursor:pointer}.row:hover td{background:#74788009}.empty{text-align:center;padding:32px;color:var(--muted)}
+.steps{list-style:none;margin:0;padding:0;display:grid;gap:10px}.steps li{display:grid;grid-template-columns:28px 1fr auto;gap:12px;align-items:start;border:1px solid var(--border);border-radius:16px;padding:15px}.mark{width:28px;height:28px;border-radius:50%;border:1.5px solid var(--border);display:grid;place-items:center;color:var(--muted);font-size:12px}.done .mark{background:var(--live);border-color:var(--live);color:white}.title{font-weight:700}.desc{color:var(--muted);font-size:13px;margin-top:3px}.val{font-family:var(--mono);font-size:12px;color:var(--muted)}pre{background:var(--soft);border-radius:14px;padding:12px 14px;overflow:auto;font:13px/1.7 var(--mono);margin:12px 0 0}.hidden{display:none!important}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.btn{min-height:42px;padding:0 16px;border:1px solid var(--border);border-radius:999px;background:var(--card);display:inline-flex;align-items:center;justify-content:center;text-decoration:none;cursor:pointer;font-weight:600}.btn.primary{background:var(--fg);color:white;border-color:var(--fg)}
+dialog{width:min(560px,calc(100vw - 32px));border:1px solid var(--border);border-radius:22px;padding:0;background:var(--card);color:var(--fg)}dialog::backdrop{background:#1119}.dhead{display:flex;justify-content:space-between;align-items:center;padding:16px 20px;border-bottom:1px solid var(--border);font-family:var(--display);font-weight:700}.dbody{padding:20px}dl{display:grid;grid-template-columns:110px 1fr;gap:9px;margin:0}dt{color:var(--muted);font-size:13px}dd{margin:0;font-family:var(--mono);font-size:12px;word-break:break-all}
+@media(max-width:800px){.grid{grid-template-columns:1fr}.two{grid-template-columns:1fr}.context .seller{display:none}.steps li{grid-template-columns:28px 1fr}.val{grid-column:2}.value{font-size:28px}}
+@media(prefers-reduced-motion:no-preference){.row.new td{animation:orbitFlash 1.4s ease-out}@keyframes orbitFlash{from{background:#20b48624}}}.live-tag{color:var(--live);font-weight:700}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <a class="brand" href="/"><span class="orbit"></span>TRAJAN-ORBIT</a>
+  <div class="context"><span class="seller">Seller console</span><span class="live" id="network">Stellar testnet</span><a class="addr" id="recipient" href="#" target="_blank" rel="noreferrer"></a></div>
+</header>
+<nav aria-label="Console steps">
+  <button data-tab="setup" aria-selected="true"><span>Step 1</span><span>Set up</span></button>
+  <button data-tab="paid" aria-selected="false"><span>Step 2</span><span>Get paid</span></button>
+  <button data-tab="cashout" aria-selected="false"><span>Step 3</span><span>Verify</span></button>
+</nav>
+<section id="tab-setup">
+  <div class="two">
+    <div class="card"><h2>Your Stellar seller is ready when every step is green</h2>
+      <ol class="steps">
+        <li id="s-address"><span class="mark">1</span><div><div class="title">Payments go to your Stellar address</div><div class="desc">A paid MPP Charge call settles in testnet USDC at this G-address.</div></div><span class="val" id="addressVal"></span></li>
+        <li id="s-price"><span class="mark">2</span><div><div class="title">Price per call</div><div class="desc">The buyer receives the USDC amount in the MPP 402 challenge.</div></div><span class="val" id="priceVal"></span></li>
+        <li id="s-code" class="done"><span class="mark">3</span><div><div class="title">Stellar MPP is running</div><div class="desc">The server exposes a paid endpoint and verifies the SAC transfer.</div><pre>npm run dev
+npm run buyer</pre></div><span class="val">running</span></li>
+        <li id="s-first"><span class="mark">4</span><div><div class="title">First payment</div><div class="desc" id="firstDesc">Waiting for a paid request…</div></div><span class="val" id="firstVal">waiting</span></li>
+      </ol>
+    </div>
+    <div class="card"><h2>How it works</h2><p>The agent requests your tool. Trajan-Orbit returns a Stellar MPP <strong>402</strong> challenge, the buyer signs a Soroban SAC USDC transfer, and the server broadcasts and verifies it. The paid result and receipt follow.</p><p style="color:var(--muted);font-size:13px">This demo is testnet-only. Never enter mainnet secrets or move real funds here.</p></div>
+  </div>
+</section>
+<section id="tab-paid" class="hidden">
+  <div class="grid">
+    <div class="card"><div class="stat-label">Calls today</div><div class="value" id="callsToday">—</div><div class="sub" id="callsTotal"></div></div>
+    <div class="card"><div class="stat-label">Unique payers</div><div class="value" id="payers">—</div><div class="sub">receipts currently recorded</div></div>
+    <div class="card"><div class="stat-label">Payment asset</div><div class="value" style="font-size:24px">USDC</div><div class="sub" id="networkSub">Stellar testnet</div></div>
+  </div>
+  <div class="two">
+    <div class="card"><h2>Payments, live</h2><div class="tablewrap"><table><thead><tr><th>Time</th><th>Route / tool</th><th>Payer</th><th class="num">Amount</th></tr></thead><tbody id="rows"><tr><td colspan="4" class="empty">No payments yet</td></tr></tbody></table></div><div class="actions"><a class="btn" id="export" href="/orbit/api/receipts.csv">Export CSV</a><button class="btn" id="refresh">Refresh</button></div></div>
+    <div class="card"><h2>Seller details</h2><dl><dt>Network</dt><dd id="metaNetwork">—</dd><dt>Recipient</dt><dd id="metaRecipient">—</dd><dt>Asset</dt><dd>USDC SAC</dd><dt>Price</dt><dd id="metaPrice">—</dd></dl></div>
+  </div>
+</section>
+<section id="tab-cashout" class="hidden">
+  <div class="two">
+    <div class="card"><h2>Inspect the Stellar payment</h2><p style="color:var(--muted)">No withdrawal is performed by this demo. Open the receipt on Stellar Expert to verify the transaction, ledger, asset, sender and recipient.</p><div class="actions"><a class="btn primary" id="explorerRecipient" href="#" target="_blank" rel="noreferrer">View account on Stellar Expert</a><a class="btn" href="/orbit/api/receipts.csv">Export receipts</a></div></div>
+    <div class="card"><h2>Security</h2><p class="mono" style="font-size:12px;word-break:break-all">The buyer and seller secrets stay local. This console is unauthenticated and should only run on trusted local networks. No Groq key is needed for the payment demo.</p></div>
+  </div>
+</section>
+</div>
+<dialog id="receipt"><div class="dhead"><span>Receipt</span><button class="btn" id="closeReceipt">Close</button></div><div class="dbody"><dl id="receiptBody"></dl><div class="actions"><a class="btn primary" id="receiptExplorer" href="#" target="_blank" rel="noreferrer">Open in Stellar Expert</a></div></div></dialog>
+<script>
+(()=>{const $=id=>document.getElementById(id);const esc=s=>String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));const short=s=>s?s.slice(0,6)+'…'+s.slice(-4):'—';const when=iso=>new Date(iso).toLocaleString();let meta={},seen=new Set(),hadCalls=null;
+const api=async p=>{const r=await fetch('/orbit/api'+p);if(!r.ok)throw new Error(r.statusText);return r.json()};
+function show(tab){document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-selected',String(b.dataset.tab===tab)));['setup','paid','cashout'].forEach(t=>$('tab-'+t).classList.toggle('hidden',t!==tab));history.replaceState(null,'','#'+tab)}document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>show(b.dataset.tab));const hash=location.hash.slice(1);if(['setup','paid','cashout'].includes(hash))show(hash);
+function firstPayment(stats,rows){const item=$('s-first');if(stats.calls>0){item.classList.remove('waiting');item.classList.add('done');$('firstDesc').textContent='Received. New payments appear in Step 2.';$('firstVal').textContent=rows[0]?rows[0].amount+' USDC':'live';const step2=document.querySelector('[data-tab="paid"]');if(step2&&!step2.innerHTML.includes('live'))step2.insertAdjacentHTML('beforeend',' <span class="live-tag">live</span>')}else{item.classList.add('waiting');$('firstDesc').textContent='Waiting for an agent to call a paid route…';$('firstVal').textContent='waiting'}if(hadCalls===null){hadCalls=stats.calls>0;show(hadCalls?'paid':'setup')}else if(!hadCalls&&stats.calls>0){hadCalls=true;setTimeout(()=>show('paid'),1500)}}
+async function load(){try{meta=await api('/meta');$('network').textContent=meta.network==='stellar:mainnet'?'Stellar mainnet':'Stellar testnet';$('networkSub').textContent=meta.network==='stellar:mainnet'?'Stellar mainnet':'Stellar testnet';$('recipient').textContent=short(meta.recipient);$('recipient').href=meta.explorerBase.replace(/tx\/$/,'account/')+meta.recipient;$('addressVal').textContent=short(meta.recipient);$('metaRecipient').textContent=meta.recipient;$('metaNetwork').textContent=meta.network;$('metaPrice').textContent=meta.price+' USDC';$('priceVal').textContent=meta.price+' USDC';$('explorerRecipient').href=meta.explorerBase.replace(/tx\/$/,'account/')+meta.recipient;
+const [stats,rows]=await Promise.all([api('/stats'),api('/receipts?limit=50')]);$('callsToday').textContent=stats.calls_today;$('callsTotal').textContent=stats.calls+' all time';$('payers').textContent=stats.payers;firstPayment(stats,rows);const key=rows.map(r=>r.tx_hash+':'+(r.payer||'')).join('|');if($('rows').dataset.key!==key){$('rows').dataset.key=key;$('rows').innerHTML=rows.length?rows.map(r=>`<tr class="row ${seen.size&&!seen.has(r.tx_hash)?'new':''}" data-hash="${esc(r.tx_hash)}"><td>${when(r.created_at)}</td><td class="mono">${esc(r.route)}</td><td class="mono">${short(r.payer)}</td><td class="num mono">${esc(r.amount)} USDC</td></tr>`).join(''):`<tr><td colspan="4" class="empty">No payments yet. Run npm run buyer in another terminal.</td></tr>`;rows.forEach(r=>seen.add(r.tx_hash));document.querySelectorAll('tr.row').forEach(tr=>tr.onclick=()=>openReceipt(tr.dataset.hash))}}
+catch(e){console.error(e)}}
+async function openReceipt(hash){const r=await api('/receipts/'+encodeURIComponent(hash));$('receiptBody').innerHTML=[['Called',r.route],['Paid',r.amount+' '+r.currency],['By',r.payer||'—'],['To',r.recipient],['Transaction',r.tx_hash],['Ledger',r.ledger||'—'],['Time',new Date(r.created_at).toLocaleString()]].map(([k,v])=>`<dt>${k}</dt><dd>${esc(v)}</dd>`).join('');$('receiptExplorer').href=meta.explorerBase+r.tx_hash;$('receipt').showModal()}$('closeReceipt').onclick=()=>$('receipt').close();$('refresh').onclick=load;load();setInterval(load,2000)})()
+</script>
+</body>
+</html>
