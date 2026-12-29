@@ -61,6 +61,8 @@ test('console serves metadata, receipts and CSV', async () => {
     currency: 'USDC',
     explorerBase: 'https://stellar.expert/explorer/testnet/tx/',
     getPrice: () => '0.01',
+    accountType: () => 'stellar_wallet',
+    credentialId: () => null,
     verify: async () => ({ status: 'SUCCESS', verified: true, ledger: 123 }),
   })
 

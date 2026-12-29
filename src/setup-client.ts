@@ -26,6 +26,8 @@ async function connectWallet() {
     const input = $('sellerAddress') as HTMLInputElement
     input.value = address
     input.readOnly = true
+    ;(document.getElementById('accountType') as HTMLInputElement).value = 'stellar_wallet'
+    ;(document.getElementById('credentialId') as HTMLInputElement).value = ''
     button.textContent = 'Wallet connected'
     setMessage(`Connected ${address.slice(0, 6)}…${address.slice(-4)} as the seller receiving address.`)
   } catch (error) { setMessage((error as Error).message || 'Could not connect a Stellar wallet.') }
@@ -89,6 +91,11 @@ async function boot() {
     button.disabled = true
     try {
       const address = ($('sellerAddress') as HTMLInputElement).value.trim()
+      const accountType = (($('accountType') as HTMLInputElement).value)
+      if (accountType === 'passkey') {
+        setMessage('Passkey smart accounts hold USDC directly as an SAC contract balance; no classic G-address trustline is needed.')
+        return
+      }
       if (!address) {
         setMessage('Connect the seller wallet before adding the USDC trustline.')
         return

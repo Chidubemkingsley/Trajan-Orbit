@@ -93,19 +93,18 @@ app.post('/api/setup', async (context) => {
   if (body.network && body.network !== 'testnet') return context.json({ error: 'network: Trajan-Orbit supports Stellar Testnet only' }, 400)
   const validAddress = Boolean(address && (StrKey.isValidEd25519PublicKey(address) || StrKey.isValidContract(address)))
   if (!validAddress) return context.json({ error: 'address: enter a valid Stellar G-address or C-address' }, 400)
-  if (address !== recipient) return context.json({ error: 'address: must match STELLAR_RECIPIENT configured for this seller server' }, 400)
   if (!/^\d+(\.\d{1,7})?$/.test(setupPrice) || Number(setupPrice) <= 0) return context.json({ error: 'price: positive number, up to 7 decimals' }, 400)
 
   try {
     const existing = sellerStore.get()
     if (existing) {
-      const seller = sellerStore.updateProfile({ name, address, price: setupPrice, accountType: body.accountType, credentialId: body.credentialId })
+      const seller = sellerStore.updateProfile({ name, address: address!, price: setupPrice, accountType: body.accountType, credentialId: body.credentialId })
       recipient = address!
       payments = createPayments(recipient)
       attachPaymentListener(payments)
       return context.json({ seller: { name: seller.name, address: seller.address, price: seller.price, network: seller.network, apiKeyPrefix: seller.api_key_prefix, accountType: seller.account_type, credentialId: seller.credential_id }, updated: true, restartRequired: false })
     }
-    const created = sellerStore.create({ name, address, price: setupPrice, accountType: body.accountType, credentialId: body.credentialId })
+    const created = sellerStore.create({ name, address: address!, price: setupPrice, accountType: body.accountType, credentialId: body.credentialId })
     recipient = address!
     payments = createPayments(recipient)
     attachPaymentListener(payments)
@@ -244,6 +243,8 @@ app.route('/orbit', createConsole(receiptLog, {
   network: networkId,
   recipient,
   getRecipient: () => recipient,
+  accountType: () => sellerStore.get()?.account_type ?? 'stellar_wallet',
+  credentialId: () => sellerStore.get()?.credential_id ?? null,
   currency: 'USDC',
   explorerBase,
   getPrice: () => sellerStore.get()?.price ?? price,

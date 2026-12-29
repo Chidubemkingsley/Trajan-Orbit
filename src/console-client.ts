@@ -1,4 +1,5 @@
 import { stellar } from './stellar-helper.js'
+import { IndexedDBStorage, SmartAccountKit } from 'smart-account-kit'
 import {
   Asset,
   Horizon,
@@ -9,12 +10,26 @@ import {
   TransactionBuilder,
 } from '@stellar/stellar-sdk'
 
+const PASSKEY_USDC_SAC = 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA'
+const PASSKEY_ACCOUNT_WASM_HASH = 'c514d35ea67eaea9bfc1fb3327854c0c06111bc1ddebd4fe217c504c1004b9e1'
+const PASSKEY_WEBAUTHN_VERIFIER = 'CC7EKIHQP3TN4CARQDND6CEOY2UXLWWC2X5GHTD5NLAT7BG5GPZIOM3F'
+const passkeyKit = new SmartAccountKit({
+  rpcUrl: 'https://soroban-testnet.stellar.org',
+  networkPassphrase: Networks.TESTNET,
+  accountWasmHash: PASSKEY_ACCOUNT_WASM_HASH,
+  webauthnVerifierAddress: PASSKEY_WEBAUTHN_VERIFIER,
+  relayerUrl: '/api/passkey/send',
+  storage: new IndexedDBStorage(),
+  rpName: 'Trajan-Orbit',
+  timeoutInSeconds: 30,
+})
+
 const TESTNET_HORIZON = 'https://horizon-testnet.stellar.org'
 const USDC_TESTNET_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5'
 const USDC_TESTNET = new Asset('USDC', USDC_TESTNET_ISSUER)
 const horizon = new Horizon.Server(TESTNET_HORIZON)
 
-type Meta = { network: string; recipient: string; currency: string; price: string; explorerBase: string }
+type Meta = { network: string; recipient: string; currency: string; price: string; accountType: 'stellar_wallet' | 'passkey'; credentialId: string | null; explorerBase: string }
 type Receipt = { tx_hash: string; amount: string; currency: string; route: string; payer: string | null; recipient: string; created_at: string }
 const TESTNET_RPC = 'https://soroban-testnet.stellar.org'
 const $ = (id: string) => document.getElementById(id)!
@@ -92,6 +107,12 @@ async function loadConsole() {
     $('metaPrice').textContent = `${meta.price} USDC`
     $('priceVal').textContent = `${meta.price} USDC`
     $('cashoutSellerAddress').textContent = meta.recipient
+    if (meta.accountType === 'passkey') {
+      $('connectWallet').textContent = 'Connect passkey seller'
+      $('addTrustline').textContent = 'Passkey USDC balance'
+      ;($('cashoutDestination') as HTMLInputElement).placeholder = 'G... or C...'
+      ;($('cashoutResult') as HTMLElement).textContent = 'Passkey smart-account cash-out: approve with Touch ID or Face ID.'
+    }
 
     const [stats, receipts] = await Promise.all([
       api<{ calls_today: number; calls: number; payers: number }>('/stats'),
@@ -157,7 +178,14 @@ function amountToStroops(value: string): bigint {
 }
 
 async function connectSellerWallet() {
-  const address = await stellar.connectWallet()
+  let address: string
+  if (meta.accountType === 'passkey') {
+    const result = await passkeyKit.connectWallet({ prompt: true, contractId: meta.recipient, credentialId: meta.credentialId || undefined })
+    if (!result?.contractId) throw new Error('No passkey seller wallet was found.')
+    address = result.contractId
+  } else {
+    address = await stellar.connectWallet()
+  }
   if (address !== meta.recipient) throw new Error('Connected wallet must match the seller receiving address.')
   connectedAddress = address
   $('walletAddress').textContent = short(connectedAddress)
@@ -170,6 +198,11 @@ async function addUsdcTrustline() {
   button.disabled = true
   result.textContent = 'Checking Stellar Testnet USDC trustline…'
   try {
+    if (meta.accountType === 'passkey') {
+      await connectSellerWallet()
+      result.textContent = 'Passkey sellers hold USDC as an SAC contract balance; no classic G-address trustline is needed.'
+      return
+    }
     const sellerAddress = connectedAddress || await connectSellerWallet()
 
     let account
@@ -214,13 +247,28 @@ async function cashOut(event: SubmitEvent) {
   const destination = ($('cashoutDestination') as HTMLInputElement).value.trim()
   const amount = ($('cashoutAmount') as HTMLInputElement).value.trim()
   const memo = ($('cashoutMemo') as HTMLInputElement).value.trim()
-  if (!StrKey.isValidEd25519PublicKey(destination)) { result.textContent = 'Enter a valid Stellar G-address as the destination.'; return }
+  const validDestination = meta.accountType === 'passkey'
+    ? (StrKey.isValidEd25519PublicKey(destination) || StrKey.isValidContract(destination))
+    : StrKey.isValidEd25519PublicKey(destination)
+  if (!validDestination) { result.textContent = meta.accountType === 'passkey' ? 'Enter a valid Stellar G-address or C-address as the destination.' : 'Enter a valid Stellar G-address as the destination.'; return }
   if (!/^(0|[1-9]\d*)(\.\d{1,7})?$/.test(amount) || Number(amount) <= 0) { result.textContent = 'Enter a positive USDC amount with up to 7 decimal places.'; return }
   if (memo && new TextEncoder().encode(memo).length > 28) { result.textContent = 'Stellar text memos are limited to 28 bytes.'; return }
+  if (meta.accountType === 'passkey' && memo) { result.textContent = 'Passkey smart-account cash-out does not attach Stellar transaction memos yet.'; return }
 
   send.disabled = true
   result.textContent = 'Connect your seller wallet and approve the transfer…'
   try {
+    if (meta.accountType === 'passkey') {
+      await connectSellerWallet()
+      result.textContent = 'Approve the USDC transfer with your passkey…'
+      const transfer = await passkeyKit.transfer(PASSKEY_USDC_SAC, destination, Number(amount), {
+        credentialId: meta.credentialId || undefined,
+      })
+      if (!transfer.success) throw new Error(transfer.error.message || 'Passkey USDC transfer failed.')
+      result.innerHTML = `Cash-out confirmed · ${esc(amount)} USDC · <a href="https://stellar.expert/explorer/testnet/tx/${encodeURIComponent(transfer.hash)}" target="_blank" rel="noreferrer">View transaction</a>`
+      ;($('cashoutForm') as HTMLFormElement).reset()
+      return
+    }
     const sellerAddress = connectedAddress || await connectSellerWallet()
 
     let sellerAccount

@@ -10,6 +10,8 @@ export function createConsole(log: ReturnType<typeof createReceiptLog>, options:
   currency: string
   explorerBase: string
   getPrice: () => string
+  accountType?: () => 'stellar_wallet' | 'passkey'
+  credentialId?: () => string | null
   verify: (txHash: string) => Promise<{ status: string; verified: boolean; ledger?: number }>
   getRecipient?: () => string
 }) {
@@ -22,6 +24,8 @@ export function createConsole(log: ReturnType<typeof createReceiptLog>, options:
     recipient: options.getRecipient?.() ?? options.recipient,
     currency: options.currency,
     price: options.getPrice(),
+    accountType: options.accountType?.() ?? 'stellar_wallet',
+    credentialId: options.credentialId?.() ?? null,
     explorerBase: options.explorerBase,
   }))
   app.get('/api/stats', (context) => context.json(log.stats()))

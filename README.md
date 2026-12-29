@@ -14,7 +14,7 @@ Trajan-Orbit is a Stellar-only pay-per-call seller and agent demo. The supported
 - Seller setup uses a Stellar Testnet Varial browser wallet. The seller address comes from Varial, and cash-out/trustline operations remain non-custodial.
 - MPP does not require a passkey. It accepts a signer controlled by a Stellar wallet/account.
 - Seller setup offers a passkey-backed Stellar smart account (C-address) through Smart Account Kit, or a classic Varial browser wallet (G-address) as a fallback.
-- Passkey deployment uses a server-side Testnet relayer proxy. The relayer API key never goes to the browser.
+- Passkey deployment uses a server-side Testnet relayer proxy. The relayer API key never goes to the
 - The embedded agent demo is deterministic and uses the server's local testnet buyer secret from `.env`. It does not expose that secret to the browser. It is the default judge/demo path; Varial buyer signing can be added as a later browser-wallet path.
 - Seller setup supports a passkey-backed Stellar smart account (C-address) or a classic Varial browser wallet (G-address). Passkey setup uses Smart Account Kit and a server-side Testnet relayer proxy.
 
@@ -63,7 +63,7 @@ The console and seller setup endpoints are intended for a **trusted local develo
 
 6. Select **Run live demo** to make a real Testnet charge with the configured local buyer, or run `npm run buyer` in another terminal. View the receipt in `/orbit` → **Step 2 · Get paid**.
 
-7. For classic-wallet cash-out, open `/orbit` → **Step 3 · Cash out**, connect the matching Varial G-address, and add the USDC trustline if missing. Enter a destination and USDC amount, then approve the transaction. Both accounts need Testnet XLM for fees and the destination needs the USDC trustline. Passkey smart-account cash-out is follow-on work and is not yet implemented by the classic cash-out form.
+7. For cash-out, open `/orbit` → **Step 3 · Cash out**. For a classic wallet, connect the matching Varial G-address and add the USDC trustline if missing. For a passkey seller, connect the passkey and approve the SAC transfer with Touch ID or Face ID. Both account types support USDC amounts; passkey SAC cash-out does not yet attach Stellar text memos.
 8. Open **Step 4 · Verify** and select **Verify** beside a receipt. Confirm the transaction on Stellar Expert.
 
 To create buyer/seller keypairs funded with testnet XLM automatically, run `npm run setup:testnet`; it does not fund USDC or store the generated keypairs in the account UI. Never reuse Testnet secrets on mainnet.
@@ -95,7 +95,7 @@ To create buyer/seller keypairs funded with testnet XLM automatically, run `npm 
 - `src/console.ts`: console API, CSV, and Stellar Testnet RPC receipt verification.
 - `src/setup-client.ts`: passkey create/connect and classic Varial seller setup.
 - `src/demo-client.ts`: sequenced agent action states and live-console refresh.
-- `src/console-client.ts`: Stellar Wallets Kit/Varial signing for Testnet classic-USDC cash-out, trustline preflight, and Horizon submission.
+- `src/console-client.ts`: passkey SAC transfer via Smart Account Kit and Varial/G-address classic-USDC cash-out, trustline preflight, and Horizon submission.
 - `src/stellar-helper.ts`: lazy Stellar wallet-kit integration, account lookup, signing, and explorer helpers.
 - `src/receipt-log.ts`: local SQLite receipt history.
 - `src/cli.ts`: Testnet-only seller config initializer.

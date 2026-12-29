@@ -58,8 +58,8 @@ npm run buyer</pre></div><span class="val">running</span></li>
 </section>
 <section id="tab-cashout" class="hidden">
   <div class="two">
-    <div class="card"><h2>Cash out Stellar Testnet USDC</h2><p style="color:var(--muted)">Connect Varial and approve a classic USDC payment. Both accounts must exist and hold the USDC trustline. The secret key stays in your wallet; Trajan-Orbit never receives it.</p>
-      <div class="actions"><button class="btn primary" id="connectWallet" type="button">Connect Varial</button><button class="btn" id="addTrustline" type="button">Add USDC trustline</button></div><span class="mono" id="walletAddress" style="margin-left:10px"></span>
+    <div class="card"><h2>Cash out Stellar Testnet USDC</h2><p style="color:var(--muted)">Connect a passkey smart-account seller or a classic Varial G-wallet. Passkey transfers are signed with your passkey; classic transfers use a USDC trustline and a signed Horizon transaction.</p>
+      <div class="actions"><button class="btn primary" id="connectWallet" type="button">Connect Varial</button><button class="btn" id="connectPasskey" type="button">Sign in with passkey</button><button class="btn" id="addTrustline" type="button">Add USDC trustline</button></div><span class="mono" id="walletAddress" style="margin-left:10px"></span>
       <form id="cashoutForm" style="margin-top:18px">
         <div class="field"><label for="cashoutDestination">Destination G-address</label><input id="cashoutDestination" autocomplete="off" spellcheck="false" placeholder="G..." required></div>
         <div class="field"><label for="cashoutAmount">Amount (USDC)</label><input id="cashoutAmount" inputmode="decimal" placeholder="0.01" required></div>
