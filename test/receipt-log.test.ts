@@ -59,8 +59,9 @@ test('console serves metadata, receipts and CSV', async () => {
     network: 'stellar:testnet',
     recipient: 'G-SELLER',
     currency: 'USDC',
-    price: '0.01',
     explorerBase: 'https://stellar.expert/explorer/testnet/tx/',
+    getPrice: () => '0.01',
+    verify: async () => ({ status: 'SUCCESS', verified: true, ledger: 123 }),
   })
 
   const meta = await app.request('/api/meta')
@@ -70,6 +71,9 @@ test('console serves metadata, receipts and CSV', async () => {
   const csv = await app.request('/api/receipts.csv')
   assert.equal(csv.status, 200)
   assert.match(await csv.text(), /tx-2/)
+
+  const verification = await app.request('/api/verify/tx-2')
+  assert.deepEqual(await verification.json(), { txHash: 'tx-2', status: 'SUCCESS', verified: true, ledger: 123 })
 
   log.close()
   rmSync(temp.directory, { recursive: true, force: true })

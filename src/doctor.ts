@@ -1,10 +1,7 @@
 import { Horizon, Keypair } from '@stellar/stellar-sdk'
 
 const network = process.env.STELLAR_NETWORK ?? 'testnet'
-const serverUrl = network === 'mainnet'
-  ? 'https://horizon.stellar.org'
-  : 'https://horizon-testnet.stellar.org'
-const server = new Horizon.Server(serverUrl)
+const server = new Horizon.Server('https://horizon-testnet.stellar.org')
 
 const recipient = process.env.STELLAR_RECIPIENT
 const secret = process.env.STELLAR_SECRET
@@ -21,7 +18,7 @@ const check = (condition: boolean, passText: string, failText: string) => {
 
 check(Boolean(recipient?.startsWith('G')), 'seller public key is configured', 'STELLAR_RECIPIENT must be a G... public key')
 check(Boolean(secret?.startsWith('S')), 'buyer secret key is configured', 'STELLAR_SECRET must be an S... secret key')
-check(network === 'testnet' || network === 'mainnet', 'network is testnet or mainnet', 'STELLAR_NETWORK must be testnet or mainnet')
+check(network === 'testnet', 'network is Stellar Testnet', 'Trajan-Orbit supports Stellar Testnet only')
 
 if (recipient?.startsWith('G')) {
   try {

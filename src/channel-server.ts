@@ -1,13 +1,13 @@
 import { serve } from '@hono/node-server'
-import { USDC_SAC_MAINNET, USDC_SAC_TESTNET } from '@stellar/mpp'
+import { USDC_SAC_TESTNET } from '@stellar/mpp'
 import { close, stellar } from '@stellar/mpp/channel/server'
 import { Keypair, StrKey } from '@stellar/stellar-sdk'
 import { Hono } from 'hono'
 import { Mppx, Store } from 'mppx/server'
 
 const port = Number(process.env.PORT ?? 3002)
-const network = process.env.STELLAR_NETWORK === 'mainnet' ? 'mainnet' : 'testnet'
-const networkId = network === 'mainnet' ? 'stellar:pubnet' : 'stellar:testnet'
+if (process.env.STELLAR_NETWORK && process.env.STELLAR_NETWORK !== 'testnet') throw new Error('Trajan-Orbit supports Stellar Testnet only.')
+const networkId = 'stellar:testnet'
 const channelContract = process.env.CHANNEL_CONTRACT
 const commitmentPublicHex = process.env.COMMITMENT_PUBKEY
 const mppSecretKey = process.env.MPP_SECRET_KEY
@@ -22,7 +22,7 @@ if (!recipient?.startsWith('G')) throw new Error('Set STELLAR_RECIPIENT to the c
 if (!mppSecretKey || mppSecretKey.length < 32) throw new Error('Set MPP_SECRET_KEY to a strong shared secret.')
 
 const commitmentPublicG = StrKey.encodeEd25519PublicKey(Buffer.from(commitmentPublicHex!, 'hex'))
-const currency = network === 'mainnet' ? USDC_SAC_MAINNET : USDC_SAC_TESTNET
+const currency = USDC_SAC_TESTNET
 
 const channelStore = Store.memory({ keyPrefix: 'trajan-orbit-channel' })
 const payments = Mppx.create({

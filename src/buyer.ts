@@ -3,7 +3,7 @@ import { Keypair } from '@stellar/stellar-sdk'
 import { Mppx } from 'mppx/client'
 
 const secret = process.env.STELLAR_SECRET
-const sellerUrl = process.env.SELLER_URL ?? 'http://localhost:3001/api/premium'
+const sellerUrl = process.env.SELLER_URL ?? 'http://127.0.0.1:3001/api/premium'
 const mode = process.env.MPP_MODE === 'push' ? 'push' : 'pull'
 
 if (!secret || !secret.startsWith('S')) {

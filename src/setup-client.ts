@@ -1,0 +1,129 @@
+import { stellar } from './stellar-helper.js'
+import { IndexedDBStorage, SmartAccountKit } from 'smart-account-kit'
+
+const ACCOUNT_WASM_HASH = 'c514d35ea67eaea9bfc1fb3327854c0c06111bc1ddebd4fe217c504c1004b9e1'
+const WEBAUTHN_VERIFIER_ADDRESS = 'CC7EKIHQP3TN4CARQDND6CEOY2UXLWWC2X5GHTD5NLAT7BG5GPZIOM3F'
+const NATIVE_TOKEN_CONTRACT = 'CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC'
+const passkeyKit = new SmartAccountKit({
+  rpcUrl: 'https://soroban-testnet.stellar.org',
+  networkPassphrase: 'Test SDF Network ; September 2015',
+  accountWasmHash: ACCOUNT_WASM_HASH,
+  webauthnVerifierAddress: WEBAUTHN_VERIFIER_ADDRESS,
+  relayerUrl: '/api/passkey/send',
+  storage: new IndexedDBStorage(),
+  rpName: 'Trajan-Orbit',
+  timeoutInSeconds: 30,
+})
+
+const $ = (id: string) => document.getElementById(id)!
+const setMessage = (text: string) => { const node = $('setupMessage'); node.textContent = text; node.classList.remove('hidden') }
+
+async function connectWallet() {
+  const button = $('sellerWallet') as HTMLButtonElement
+  button.disabled = true
+  try {
+    const address = await stellar.connectWallet()
+    const input = $('sellerAddress') as HTMLInputElement
+    input.value = address
+    input.readOnly = true
+    button.textContent = 'Wallet connected'
+    setMessage(`Connected ${address.slice(0, 6)}…${address.slice(-4)} as the seller receiving address.`)
+  } catch (error) { setMessage((error as Error).message || 'Could not connect a Stellar wallet.') }
+  finally { button.disabled = false }
+}
+
+async function boot() {
+  try {
+    const [status, meta] = await Promise.all([fetch('/api/setup/status').then(r => r.json()), fetch('/orbit/api/meta').then(r => r.json())])
+    if (status.configured) {
+      ;($('sellerName') as HTMLInputElement).value = status.name
+      ;($('sellerPrice') as HTMLInputElement).value = status.price
+      ;($('sellerAddress') as HTMLInputElement).value = status.address
+      ;(document.getElementById('accountType') as HTMLInputElement).value = status.accountType || 'stellar_wallet'
+      ;(document.getElementById('credentialId') as HTMLInputElement).value = status.credentialId || ''
+      ;($('createSeller') as HTMLButtonElement).textContent = 'Save seller details'
+      $('sellerCreated').classList.remove('hidden')
+      $('sellerApiKey').textContent = `Key prefix ${status.apiKeyPrefix} — hidden. Rotate to issue a new key.`
+      ;($('copySellerKey') as HTMLButtonElement).disabled = true
+      if (!status.ready && status.readinessError) setMessage(status.readinessError)
+    } else { ;($('sellerAddress') as HTMLInputElement).value = meta.recipient || '' }
+  } catch {}
+
+  $('sellerWallet').addEventListener('click', () => void connectWallet())
+  $('createPasskeySeller').addEventListener('click', async () => {
+    const button = $('createPasskeySeller') as HTMLButtonElement
+    button.disabled = true
+    try {
+      const name = (($('sellerName') as HTMLInputElement).value.trim() || 'Trajan-Orbit Seller')
+      const result = await passkeyKit.createWallet('Trajan-Orbit', name, {
+        autoSubmit: true,
+        autoFund: true,
+        nativeTokenContract: NATIVE_TOKEN_CONTRACT,
+      })
+      if (!result.contractId) throw new Error('Passkey smart account was created but no contract address was returned.')
+      ;($('sellerAddress') as HTMLInputElement).value = result.contractId
+      ;($('sellerAddress') as HTMLInputElement).readOnly = true
+      ;(document.getElementById('accountType') as HTMLInputElement).value = 'passkey'
+      ;(document.getElementById('credentialId') as HTMLInputElement).value = result.credentialId
+      setMessage(`Passkey seller created: ${result.contractId}. Save the seller profile to activate it.`)
+    } catch (error) { setMessage((error as Error).message || 'Could not create the passkey seller.') }
+    finally { button.disabled = false }
+  })
+
+  $('connectPasskeySeller').addEventListener('click', async () => {
+    const button = $('connectPasskeySeller') as HTMLButtonElement
+    button.disabled = true
+    try {
+      const result = await passkeyKit.connectWallet({ prompt: true })
+      if (!result?.contractId) throw new Error('No passkey smart seller account was found.')
+      ;($('sellerAddress') as HTMLInputElement).value = result.contractId
+      ;($('sellerAddress') as HTMLInputElement).readOnly = true
+      ;(document.getElementById('accountType') as HTMLInputElement).value = 'passkey'
+      ;(document.getElementById('credentialId') as HTMLInputElement).value = passkeyKit.credentialId || ''
+      setMessage(`Connected passkey seller: ${result.contractId}. Save the seller profile to activate it.`)
+    } catch (error) { setMessage((error as Error).message || 'Could not connect the passkey seller.') }
+    finally { button.disabled = false }
+  })
+  $('sellerTrustline').addEventListener('click', async () => {
+    const button = $('sellerTrustline') as HTMLButtonElement
+    button.disabled = true
+    try {
+      const address = ($('sellerAddress') as HTMLInputElement).value.trim()
+      if (!address) {
+        setMessage('Connect the seller wallet before adding the USDC trustline.')
+        return
+      }
+      const result = await stellar.addTrustline(
+        'USDC',
+        'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5',
+      )
+      if (result.alreadyAdded) setMessage('USDC trustline already exists for this seller wallet.')
+      else setMessage(`USDC trustline added. Transaction: ${result.hash}`)
+      const status = await fetch('/api/setup/status').then(r => r.json())
+      if (status.ready) setMessage(`USDC trustline confirmed. The seller is ready; transaction: ${result.hash || 'already present'}`)
+    } catch (error) {
+      setMessage((error as Error).message || 'Could not add the USDC trustline.')
+    } finally { button.disabled = false }
+  })
+  $('sellerForm').addEventListener('submit', async (event) => {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget as HTMLFormElement)
+    try {
+      const response = await fetch('/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.fromEntries(form)) })
+      const result = await response.json()
+      if (!response.ok) { setMessage(result.error || 'Seller setup failed'); return }
+      if (result.apiKey) { $('sellerApiKey').textContent = result.apiKey; ;($('copySellerKey') as HTMLButtonElement).disabled = false; setMessage('Seller created. Copy and store this API key now; it is shown once.') }
+      else { $('sellerApiKey').textContent = `Key prefix ${result.seller.apiKeyPrefix ?? ''} — hidden. Rotate to issue a new key.`; setMessage('Seller details saved. The existing API key was unchanged.') }
+      $('sellerCreated').classList.remove('hidden')
+    } catch (error) { setMessage((error as Error).message || 'Seller setup failed.') }
+  })
+  $('copySellerKey').addEventListener('click', async () => { await navigator.clipboard.writeText($('sellerApiKey').textContent || ''); ;($('copySellerKey') as HTMLButtonElement).textContent = 'Copied' })
+  $('rotateSellerKey').addEventListener('click', async () => {
+    if (!confirm('The current API key stops working immediately. Continue?')) return
+    const response = await fetch('/api/setup/rotate-key', { method: 'POST' })
+    const result = await response.json()
+    if (result.apiKey) { $('sellerApiKey').textContent = result.apiKey; ;($('copySellerKey') as HTMLButtonElement).disabled = false; setMessage('Key rotated. Copy and store the new key now.') }
+    else setMessage(result.error || 'Key rotation failed.')
+  })
+}
+void boot()

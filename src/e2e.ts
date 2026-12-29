@@ -19,15 +19,15 @@ server.stderr?.on('data', (chunk) => process.stderr.write(chunk))
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 let ready = false
-for (let attempt = 0; attempt < 30; attempt++) {
+for (let attempt = 0; attempt < 60; attempt++) {
   try {
-    const response = await fetch(`http://localhost:${port}/`)
+    const response = await fetch(`http://127.0.0.1:${port}/`)
     if (response.ok) {
       ready = true
       break
     }
   } catch {}
-  await delay(250)
+  await delay(500)
 }
 if (!ready) {
   server.kill('SIGTERM')
@@ -55,7 +55,7 @@ if (exitCode !== 0) {
 }
 
 await delay(500)
-const receiptsResponse = await fetch(`http://localhost:${port}/orbit/api/receipts`)
+const receiptsResponse = await fetch(`http://127.0.0.1:${port}/orbit/api/receipts`)
 const receipts = await receiptsResponse.json() as Array<{ tx_hash: string }>
 
 console.log(`\nEnd-to-end status: ${buyerOutput.includes('Response status: 200') ? 'paid and delivered' : 'buyer output did not confirm HTTP 200'}`)

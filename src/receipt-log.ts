@@ -50,6 +50,14 @@ export function createReceiptLog(dbPath = '.trajan-orbit/receipts.db') {
   const list = db.prepare(`SELECT * FROM receipts ORDER BY id DESC LIMIT ? OFFSET ?`)
   const byHash = db.prepare(`SELECT * FROM receipts WHERE tx_hash = ?`)
 
+  const formatAmount = (value: string) => {
+    if (!/^\d+$/.test(value)) return value
+    const atomic = BigInt(value)
+    const whole = atomic / 10_000_000n
+    const fraction = (atomic % 10_000_000n).toString().padStart(7, '0').replace(/0+$/, '')
+    return fraction ? `${whole}.${fraction}` : whole.toString()
+  }
+
   return {
     insert(row: Omit<ReceiptRow, 'id'>) {
       insert.run(
@@ -68,10 +76,12 @@ export function createReceiptLog(dbPath = '.trajan-orbit/receipts.db') {
       )
     },
     list(limit = 50, offset = 0) {
-      return list.all(limit, offset) as ReceiptRow[]
+      const rows = list.all(limit, offset) as ReceiptRow[]
+      return rows.map((row) => ({ ...row, amount: formatAmount(row.amount) }))
     },
     get(txHash: string) {
-      return byHash.get(txHash) as ReceiptRow | undefined
+      const row = byHash.get(txHash) as ReceiptRow | undefined
+      return row ? { ...row, amount: formatAmount(row.amount) } : undefined
     },
     stats() {
       const now = new Date()
