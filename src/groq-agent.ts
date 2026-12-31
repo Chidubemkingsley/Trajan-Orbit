@@ -1,10 +1,10 @@
 import Groq from 'groq-sdk'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { Keypair } from '@stellar/stellar-sdk'
 import { createBuyerPolicy } from './policy.js'
 import { wrapMcpClientWithPolicy } from './mcp-policy.js'
 import { buyerRecipientPolicyOption } from './buyer-config.js'
+import { createMcpClientTransport } from './mcp-transport.js'
 
 const groqKey = process.env.GROQ_API_KEY
 const stellarSecret = process.env.STELLAR_SECRET
@@ -19,12 +19,8 @@ const keypair = Keypair.fromSecret(stellarSecret)
 const allowedTools = process.env.BUYER_ALLOWED_TOOLS
   ? process.env.BUYER_ALLOWED_TOOLS.split(',').map((entry) => entry.trim()).filter(Boolean)
   : ['word_count']
-const policy = createBuyerPolicy({ ...buyerRecipientPolicyOption(), allowedTools })
-const transport = new StdioClientTransport({
-  command: 'node',
-  args: ['--env-file-if-exists=.env', '--import', 'tsx', 'src/mcp-server.ts'],
-  env: process.env as Record<string, string>,
-})
+const policy = createBuyerPolicy({ ...(await buyerRecipientPolicyOption()), allowedTools })
+const transport = createMcpClientTransport()
 
 const client = new Client({ name: 'trajan-orbit-groq-agent', version: '0.1.0' })
 await client.connect(transport)

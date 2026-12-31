@@ -32,21 +32,21 @@ const baseRow = {
   created_at: '2026-12-29T12:00:00.000Z',
 }
 
-test('receipt log inserts and de-duplicates challenge and transaction IDs', () => {
+test('receipt log inserts and de-duplicates challenge and transaction IDs', async () => {
   const temp = tempDb()
-  const log = createReceiptLog(temp.dbPath)
-  log.insert(baseRow)
-  log.insert(baseRow)
-  log.insert({ ...baseRow, challenge_id: 'challenge-2', tx_hash: 'tx-2' })
-  log.insert({ ...baseRow, challenge_id: 'challenge-3', tx_hash: 'tx-1' })
-  assert.equal(log.list().length, 2)
-  assert.equal(log.get('tx-1')?.challenge_id, 'challenge-1')
-  assert.equal(log.get('tx-2')?.challenge_id, 'challenge-2')
+  const log = await createReceiptLog(temp.dbPath)
+  await log.insert(baseRow)
+  await log.insert(baseRow)
+  await log.insert({ ...baseRow, challenge_id: 'challenge-2', tx_hash: 'tx-2' })
+  await log.insert({ ...baseRow, challenge_id: 'challenge-3', tx_hash: 'tx-1' })
+  assert.equal((await log.list()).length, 2)
+  assert.equal((await log.get('tx-1'))?.challenge_id, 'challenge-1')
+  assert.equal((await log.get('tx-2'))?.challenge_id, 'challenge-2')
   log.close()
   rmSync(temp.directory, { recursive: true, force: true })
 })
 
-test('receipt log migrates legacy SAC rows without double-converting decimals', () => {
+test('receipt log migrates legacy SAC rows without double-converting decimals', async () => {
   const temp = tempDb()
   const legacy = new DatabaseSync(temp.dbPath)
   legacy.exec(`
@@ -77,27 +77,27 @@ test('receipt log migrates legacy SAC rows without double-converting decimals', 
   insert.run('legacy-other', 'd'.repeat(64), 'G-PAYER', '2', 'EURC', 'G-OLD', '/api/premium', 'GET', 'stellar:testnet', 11, null, '2026-12-28T20:00:00.000Z')
   legacy.close()
 
-  const log = createReceiptLog(temp.dbPath)
-  const atomic = log.get('a'.repeat(64))!
+  const log = await createReceiptLog(temp.dbPath)
+  const atomic = (await log.get('a'.repeat(64)))!
   assert.equal(atomic.amount, '0.01')
   assert.equal(atomic.currency, TESTNET_USDC_CODE)
   assert.equal(atomic.asset_issuer, TESTNET_USDC_ISSUER)
   assert.equal(atomic.asset_contract, TESTNET_USDC_SAC)
   assert.equal(atomic.recipient, 'G-OLD')
 
-  const decimal = log.get('b'.repeat(64))!
+  const decimal = (await log.get('b'.repeat(64)))!
   assert.equal(decimal.amount, '0.01')
   assert.equal(decimal.currency, TESTNET_USDC_CODE)
   assert.equal(decimal.asset_issuer, TESTNET_USDC_ISSUER)
   assert.equal(decimal.asset_contract, TESTNET_USDC_SAC)
 
-  const usdc = log.get('c'.repeat(64))!
+  const usdc = (await log.get('c'.repeat(64)))!
   assert.equal(usdc.amount, '12.5')
   assert.equal(usdc.currency, TESTNET_USDC_CODE)
   assert.equal(usdc.asset_issuer, TESTNET_USDC_ISSUER)
   assert.equal(usdc.asset_contract, TESTNET_USDC_SAC)
 
-  const other = log.get('d'.repeat(64))!
+  const other = (await log.get('d'.repeat(64)))!
   assert.equal(other.amount, '2')
   assert.equal(other.currency, 'EURC')
   assert.equal(other.asset_issuer, null)
@@ -105,18 +105,18 @@ test('receipt log migrates legacy SAC rows without double-converting decimals', 
   log.close()
 
   // Re-opening must be idempotent and keep already-migrated amounts.
-  const reopened = createReceiptLog(temp.dbPath)
-  assert.equal(reopened.get('a'.repeat(64))!.amount, '0.01')
-  assert.equal(reopened.get('b'.repeat(64))!.amount, '0.01')
-  assert.equal(reopened.list().length, 4)
+  const reopened = await createReceiptLog(temp.dbPath)
+  assert.equal((await reopened.get('a'.repeat(64)))!.amount, '0.01')
+  assert.equal((await reopened.get('b'.repeat(64)))!.amount, '0.01')
+  assert.equal((await reopened.list()).length, 4)
   reopened.close()
   rmSync(temp.directory, { recursive: true, force: true })
 })
 
-test('receipt log normalizes inserted SAC amounts and backfills verification metadata', () => {
+test('receipt log normalizes inserted SAC amounts and backfills verification metadata', async () => {
   const temp = tempDb()
-  const log = createReceiptLog(temp.dbPath)
-  log.insert({
+  const log = await createReceiptLog(temp.dbPath)
+  await log.insert({
     ...baseRow,
     challenge_id: 'sac',
     tx_hash: 'e'.repeat(64),
@@ -125,27 +125,27 @@ test('receipt log normalizes inserted SAC amounts and backfills verification met
     asset_issuer: undefined as never,
     asset_contract: undefined as never,
   })
-  const stored = log.get('e'.repeat(64))!
+  const stored = (await log.get('e'.repeat(64)))!
   assert.equal(stored.amount, '0.025')
   assert.equal(stored.currency, TESTNET_USDC_CODE)
   assert.equal(stored.asset_issuer, TESTNET_USDC_ISSUER)
   assert.equal(stored.asset_contract, TESTNET_USDC_SAC)
 
-  log.updateVerification('e'.repeat(64), {
+  await log.updateVerification('e'.repeat(64), {
     ledger: 12345,
     fee_payer: 'G-FEE',
     payer: 'G-PAYER',
     asset_issuer: TESTNET_USDC_ISSUER,
     asset_contract: TESTNET_USDC_SAC,
   })
-  let updated = log.get('e'.repeat(64))!
+  let updated = (await log.get('e'.repeat(64)))!
   assert.equal(updated.ledger, 12345)
   assert.equal(updated.fee_payer, 'G-FEE')
   assert.equal(updated.payer, 'G-PAYER')
 
   // Null patch fields must not erase previously backfilled metadata.
-  log.updateVerification('e'.repeat(64), { ledger: 22222 })
-  updated = log.get('e'.repeat(64))!
+  await log.updateVerification('e'.repeat(64), { ledger: 22222 })
+  updated = (await log.get('e'.repeat(64)))!
   assert.equal(updated.ledger, 22222)
   assert.equal(updated.fee_payer, 'G-FEE')
   assert.equal(updated.payer, 'G-PAYER')
@@ -153,30 +153,30 @@ test('receipt log normalizes inserted SAC amounts and backfills verification met
   rmSync(temp.directory, { recursive: true, force: true })
 })
 
-test('receipt log filters and stats by recipient', () => {
+test('receipt log filters and stats by recipient', async () => {
   const temp = tempDb()
-  const log = createReceiptLog(temp.dbPath)
+  const log = await createReceiptLog(temp.dbPath)
   const now = new Date().toISOString()
-  log.insert({ ...baseRow, challenge_id: 'a1', tx_hash: '1'.repeat(64), recipient: 'G-A', payer: 'G-P1', created_at: now })
-  log.insert({ ...baseRow, challenge_id: 'a2', tx_hash: '2'.repeat(64), recipient: 'G-A', payer: 'G-P2', created_at: now })
-  log.insert({ ...baseRow, challenge_id: 'b1', tx_hash: '3'.repeat(64), recipient: 'G-B', payer: 'G-P1', created_at: '2020-01-01T00:00:00.000Z' })
-  log.insert({ ...baseRow, challenge_id: 'b2', tx_hash: '4'.repeat(64), recipient: 'G-B', payer: null, created_at: '2020-01-01T00:00:00.000Z' })
+  await log.insert({ ...baseRow, challenge_id: 'a1', tx_hash: '1'.repeat(64), recipient: 'G-A', payer: 'G-P1', created_at: now })
+  await log.insert({ ...baseRow, challenge_id: 'a2', tx_hash: '2'.repeat(64), recipient: 'G-A', payer: 'G-P2', created_at: now })
+  await log.insert({ ...baseRow, challenge_id: 'b1', tx_hash: '3'.repeat(64), recipient: 'G-B', payer: 'G-P1', created_at: '2020-01-01T00:00:00.000Z' })
+  await log.insert({ ...baseRow, challenge_id: 'b2', tx_hash: '4'.repeat(64), recipient: 'G-B', payer: null, created_at: '2020-01-01T00:00:00.000Z' })
 
-  assert.equal(log.list().length, 4)
-  assert.deepEqual(log.list(10, 0, 'G-A').map((row) => row.challenge_id), ['a2', 'a1'])
-  assert.equal(log.list(1, 1, 'G-B').length, 1)
-  assert.deepEqual(log.stats('G-A'), { calls: 2, payers: 2, calls_today: 2 })
-  assert.deepEqual(log.stats('G-B'), { calls: 2, payers: 1, calls_today: 0 })
-  assert.deepEqual(log.stats(), { calls: 4, payers: 2, calls_today: 2 })
+  assert.equal((await log.list()).length, 4)
+  assert.deepEqual((await log.list(10, 0, 'G-A')).map((row) => row.challenge_id), ['a2', 'a1'])
+  assert.equal((await log.list(1, 1, 'G-B')).length, 1)
+  assert.deepEqual(await log.stats('G-A'), { calls: 2, payers: 2, calls_today: 2 })
+  assert.deepEqual(await log.stats('G-B'), { calls: 2, payers: 1, calls_today: 0 })
+  assert.deepEqual(await log.stats(), { calls: 4, payers: 2, calls_today: 2 })
   log.close()
   rmSync(temp.directory, { recursive: true, force: true })
 })
 
 test('console serves recipient-filtered metadata, receipts, stats, CSV, verification, and balance', async () => {
   const temp = tempDb()
-  const log = createReceiptLog(temp.dbPath)
-  log.insert({ ...baseRow, challenge_id: 'challenge-a', tx_hash: 'a'.repeat(64), recipient: 'G-SELLER', payer: 'G-P1', created_at: new Date().toISOString() })
-  log.insert({ ...baseRow, challenge_id: 'challenge-old', tx_hash: 'b'.repeat(64), recipient: 'G-OLD', payer: 'G-P2', created_at: '2020-01-01T00:00:00.000Z' })
+  const log = await createReceiptLog(temp.dbPath)
+  await log.insert({ ...baseRow, challenge_id: 'challenge-a', tx_hash: 'a'.repeat(64), recipient: 'G-SELLER', payer: 'G-P1', created_at: new Date().toISOString() })
+  await log.insert({ ...baseRow, challenge_id: 'challenge-old', tx_hash: 'b'.repeat(64), recipient: 'G-OLD', payer: 'G-P2', created_at: '2020-01-01T00:00:00.000Z' })
 
   let verifyCalls = 0
   let verifyShouldFail = false
@@ -233,7 +233,7 @@ test('console serves recipient-filtered metadata, receipts, stats, CSV, verifica
   const verification = await app.request(`/api/verify/${'a'.repeat(64)}`)
   assert.deepEqual(await verification.json(), { txHash: 'a'.repeat(64), status: 'SUCCESS', verified: true, ledger: 123 })
   assert.equal(verifyCalls, 1)
-  assert.equal(log.get('a'.repeat(64))!.ledger, 123)
+  assert.equal((await log.get('a'.repeat(64)))!.ledger, 123)
 
   verifyShouldFail = true
   const failedVerification = await app.request(`/api/verify/${'a'.repeat(64)}`)

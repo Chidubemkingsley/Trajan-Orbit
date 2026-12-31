@@ -211,7 +211,7 @@ test('buildReceiptFromPaymentContext preserves non-USDC asset contracts and skip
 
 test('recordPaymentReceipt persists idempotently through the receipt log', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'trajan-orbit-recording-'))
-  const log = createReceiptLog(join(directory, 'receipts.db'))
+  const log = await createReceiptLog(join(directory, 'receipts.db'))
   const inspectTransaction = async (txHash: string) => ({
     txHash,
     status: 'SUCCESS',
@@ -229,9 +229,9 @@ test('recordPaymentReceipt persists idempotently through the receipt log', async
   const first = await recordPaymentReceipt(log, ctx, { ...options, inspectTransaction })
   await recordPaymentReceipt(log, ctx, { ...options, inspectTransaction })
   assert.equal(first?.tx_hash, hash)
-  assert.equal(log.list().length, 1)
-  assert.equal(log.list()[0]!.amount, '0.01')
-  assert.equal(log.list()[0]!.ledger, 99)
+  assert.equal((await log.list()).length, 1)
+  assert.equal((await log.list())[0]!.amount, '0.01')
+  assert.equal((await log.list())[0]!.ledger, 99)
   log.close()
   rmSync(directory, { recursive: true, force: true })
 })

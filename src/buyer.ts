@@ -14,7 +14,7 @@ if (!secret || !secret.startsWith('S')) {
 
 const keypair = Keypair.fromSecret(secret)
 const policy = createBuyerPolicy({
-  ...buyerRecipientPolicyOption(),
+  ...(await buyerRecipientPolicyOption()),
   allowedUrls: process.env.BUYER_ALLOWED_URLS
     ? process.env.BUYER_ALLOWED_URLS.split(',').map((entry) => entry.trim()).filter(Boolean)
     : [sellerUrl],

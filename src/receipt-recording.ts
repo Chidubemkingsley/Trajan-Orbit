@@ -129,12 +129,12 @@ export async function buildReceiptFromPaymentContext(
 }
 
 export async function recordPaymentReceipt(
-  log: ReturnType<typeof createReceiptLog>,
+  log: Awaited<ReturnType<typeof createReceiptLog>>,
   context: PaymentSuccessContextLike,
   options: RecordPaymentReceiptOptions,
 ): Promise<ReceiptInsert | null> {
   const row = await buildReceiptFromPaymentContext(context, options)
   if (!row) return null
-  log.insert(row)
+  await log.insert(row)
   return row
 }

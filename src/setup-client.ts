@@ -1,4 +1,5 @@
 import { stellar } from './stellar-helper.js'
+import { adminFetch, getAdminToken, setAdminToken, syncAdminToken } from './admin-token.js'
 import { IndexedDBStorage, SmartAccountKit } from 'smart-account-kit'
 
 const ACCOUNT_WASM_HASH = 'c514d35ea67eaea9bfc1fb3327854c0c06111bc1ddebd4fe217c504c1004b9e1'
@@ -18,6 +19,7 @@ const passkeyKit = new SmartAccountKit({
 
 const $ = (id: string) => document.getElementById(id)!
 const setMessage = (text: string) => { const node = $('setupMessage'); node.textContent = text; node.classList.remove('hidden') }
+syncAdminToken()
 
 let passkeyRelayerConfigured: boolean | null = null
 let currentApiKey = ''
@@ -46,6 +48,13 @@ async function boot() {
     ])
     if (typeof status.passkeyRelayerConfigured === 'boolean') {
       passkeyRelayerConfigured = status.passkeyRelayerConfigured
+    }
+    if (status.adminTokenRequired) {
+      $('adminTokenField').classList.remove('hidden')
+      const field = $('adminToken') as HTMLInputElement
+      const stored = getAdminToken()
+      if (stored) field.value = stored
+      field.addEventListener('input', () => setAdminToken(field.value))
     }
     if (status.configured) {
       ;($('sellerName') as HTMLInputElement).value = status.name
@@ -139,9 +148,12 @@ async function boot() {
   })
   $('sellerForm').addEventListener('submit', async (event) => {
     event.preventDefault()
+    const adminField = $('adminToken') as HTMLInputElement
+    if (!$('adminTokenField').classList.contains('hidden')) setAdminToken(adminField.value)
     const form = new FormData(event.currentTarget as HTMLFormElement)
+    form.delete('adminToken')
     try {
-      const response = await fetch('/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.fromEntries(form)) })
+      const response = await adminFetch('/api/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.fromEntries(form)) })
       const result = await response.json()
       if (!response.ok) { setMessage(result.error || 'Seller setup failed'); return }
       if (result.apiKey) {
@@ -161,7 +173,7 @@ async function boot() {
     if (!key) key = window.prompt('Paste the current seller API key to authorize rotation:')?.trim() || ''
     if (!key) { setMessage('Rotation requires the current seller API key.'); return }
     try {
-      const response = await fetch('/api/setup/rotate-key', {
+      const response = await adminFetch('/api/setup/rotate-key', {
         method: 'POST',
         headers: { authorization: `Bearer ${key}` },
       })

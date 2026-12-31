@@ -7,8 +7,13 @@ import { TESTNET_HORIZON_URL } from './testnet-constants.js'
 
 const network = process.env.STELLAR_NETWORK ?? 'testnet'
 const horizon = new Horizon.Server(TESTNET_HORIZON_URL)
-const dbPath = process.env.RECEIPT_DB ?? '.trajan-orbit/receipts.db'
-const seller = existsSync(dbPath) ? createSellerStore(dbPath).get() : undefined
+const dbPath = process.env.RECEIPT_DB
+const remoteDb = Boolean(process.env.TURSO_DATABASE_URL?.trim())
+  || Boolean(dbPath?.trim() && /^(libsql|https?):/i.test(dbPath.trim()))
+const localDbPath = dbPath?.trim() || '.trajan-orbit/receipts.db'
+const sellerStore = remoteDb || existsSync(localDbPath) ? await createSellerStore(dbPath) : null
+const seller = sellerStore ? await sellerStore.get() : undefined
+sellerStore?.close()
 const recipient = seller?.address ?? process.env.STELLAR_RECIPIENT
 const price = seller?.price ?? process.env.PRICE_PER_CALL ?? '0.01'
 const secret = process.env.STELLAR_SECRET

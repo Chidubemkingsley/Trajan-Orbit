@@ -1,4 +1,7 @@
+import { adminFetch, setAdminToken, syncAdminToken } from './admin-token.js'
+
 const $ = (id: string) => document.getElementById(id)!
+syncAdminToken()
 
 function setAction(name: string, state: 'running' | 'done' | 'failed', detail: string) {
   const item = document.querySelector<HTMLLIElement>(`[data-action="${name}"]`)
@@ -32,8 +35,16 @@ async function run() {
   output.textContent = 'Starting live payment…'
   setAction('request', 'running', 'GET /api/premium')
   try {
-    const response = await fetch('/api/demo/pay', { method: 'POST' })
-    const result = await response.json().catch(() => ({})) as DemoResult
+    let response = await adminFetch('/api/demo/pay', { method: 'POST' })
+    let result = await response.json().catch(() => ({})) as DemoResult
+    if (response.status === 401 && /admin token/i.test(result.error ?? '')) {
+      const entered = window.prompt('Enter the hosted deployment ORBIT_ADMIN_TOKEN:')?.trim()
+      if (entered) {
+        setAdminToken(entered)
+        response = await adminFetch('/api/demo/pay', { method: 'POST' })
+        result = await response.json().catch(() => ({})) as DemoResult
+      }
+    }
     if (!response.ok) {
       const message = result.error || 'Live demo failed'
       setAction('request', 'done', 'GET /api/premium')

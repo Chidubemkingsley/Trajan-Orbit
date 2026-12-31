@@ -1,4 +1,5 @@
 import { stellar } from './stellar-helper.js'
+import { syncAdminToken } from './admin-token.js'
 import { IndexedDBStorage, SmartAccountKit } from 'smart-account-kit'
 import {
   Asset,
@@ -9,6 +10,8 @@ import {
   StrKey,
   TransactionBuilder,
 } from '@stellar/stellar-sdk'
+
+syncAdminToken()
 
 const PASSKEY_USDC_SAC = 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA'
 const PASSKEY_ACCOUNT_WASM_HASH = 'c514d35ea67eaea9bfc1fb3327854c0c06111bc1ddebd4fe217c504c1004b9e1'

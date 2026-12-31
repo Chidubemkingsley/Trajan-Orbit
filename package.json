@@ -8,7 +8,7 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "dev": "npm run bundle:browser && node --env-file-if-exists=.env --import tsx --watch src/server.ts",
+    "dev": "npm run build:assets && node --env-file-if-exists=.env --import tsx --watch src/server.ts",
     "start": "node --env-file-if-exists=.env dist/server.js",
     "buyer": "node --env-file-if-exists=.env --import tsx src/buyer.ts",
     "mcp": "node --env-file-if-exists=.env --import tsx src/mcp-server.ts",
@@ -21,14 +21,16 @@
     "test:e2e": "node --env-file-if-exists=.env --import tsx src/e2e.ts",
     "build": "tsc -p tsconfig.json && npm run bundle:browser && npm run copy:assets",
     "bundle:browser": "esbuild src/setup-client.ts src/demo-client.ts src/console-client.ts --bundle --format=esm --platform=browser --target=es2022 --outdir=dist",
-    "copy:assets": "node -e \"const fs=require('node:fs'); for (const file of ['landing.html','setup.html','demo.html','console.html']) fs.copyFileSync('src/'+file,'dist/'+file)\"",
+    "copy:assets": "node scripts/build-public.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "setup:testnet": "node --import tsx src/setup-testnet.ts",
-    "doctor": "node --env-file-if-exists=.env --import tsx src/doctor.ts"
+    "doctor": "node --env-file-if-exists=.env --import tsx src/doctor.ts",
+    "build:assets": "npm run bundle:browser && npm run copy:assets"
   },
   "dependencies": {
     "@creit.tech/stellar-wallets-kit": "^2.8.0",
     "@hono/node-server": "^1.19.0",
+    "@libsql/client": "^0.18.0",
     "@modelcontextprotocol/sdk": "^1.32.3",
     "@stellar/mpp": "0.7.1",
     "@stellar/stellar-sdk": "^15.1.0",

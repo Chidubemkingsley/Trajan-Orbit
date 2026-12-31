@@ -1,7 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
-import { dirname } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import type { Client } from '@libsql/client'
+import { initializeOnce, isDuplicateColumnError, openDatabaseClient } from './database.js'
 
 export type SellerConfig = {
   name: string
@@ -20,65 +19,129 @@ const normalizeCredentialId = (value: string | null | undefined): string | null 
   return trimmed ? trimmed : null
 }
 
-export function createSellerStore(dbPath = '.trajan-orbit/receipts.db') {
-  mkdirSync(dirname(dbPath), { recursive: true })
-  const db = new DatabaseSync(dbPath)
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS seller (
-      id INTEGER PRIMARY KEY CHECK (id = 1),
-      name TEXT NOT NULL,
-      address TEXT NOT NULL,
-      price TEXT NOT NULL,
-      network TEXT NOT NULL,
-      api_key_prefix TEXT NOT NULL,
-      api_key_hash TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      account_type TEXT NOT NULL,
-      credential_id TEXT
-    );
-  `)
+const asRecord = (value: unknown): Record<string, unknown> | undefined =>
+  value && typeof value === 'object' ? value as Record<string, unknown> : undefined
 
-  const columns = db.prepare('PRAGMA table_info(seller)').all() as Array<{ name: string }>
-  const columnNames = new Set(columns.map((column) => column.name))
-  if (!columnNames.has('account_type')) db.exec("ALTER TABLE seller ADD COLUMN account_type TEXT NOT NULL DEFAULT 'stellar_wallet'")
-  if (!columnNames.has('credential_id')) db.exec('ALTER TABLE seller ADD COLUMN credential_id TEXT')
-  db.exec("UPDATE seller SET network = 'testnet' WHERE network != 'testnet'")
-  db.exec("UPDATE seller SET credential_id = NULL WHERE credential_id IS NOT NULL AND TRIM(credential_id) = ''")
+const parseSeller = (row: unknown): SellerConfig | undefined => {
+  const record = asRecord(row)
+  if (!record) return undefined
+  return {
+    name: String(record.name ?? ''),
+    address: String(record.address ?? ''),
+    price: String(record.price ?? ''),
+    network: (record.network === 'testnet' ? 'testnet' : 'testnet') as 'testnet',
+    api_key_prefix: String(record.api_key_prefix ?? ''),
+    api_key_hash: String(record.api_key_hash ?? ''),
+    updated_at: String(record.updated_at ?? ''),
+    account_type: record.account_type === 'passkey' ? 'passkey' : 'stellar_wallet',
+    credential_id: record.credential_id == null ? null : String(record.credential_id),
+  }
+}
 
-  const get = db.prepare('SELECT name, address, price, network, api_key_prefix, api_key_hash, updated_at, account_type, credential_id FROM seller WHERE id = 1')
-  const insert = db.prepare(`
-    INSERT INTO seller (id, name, address, price, network, api_key_prefix, api_key_hash, updated_at, account_type, credential_id)
-    VALUES (1, ?, ?, ?, 'testnet', ?, ?, ?, ?, ?)
-  `)
-  const update = db.prepare('UPDATE seller SET name = ?, address = ?, price = ?, account_type = ?, credential_id = ?, updated_at = ? WHERE id = 1')
-  const updateKey = db.prepare('UPDATE seller SET api_key_prefix = ?, api_key_hash = ?, updated_at = ? WHERE id = 1')
+const hashKey = (key: string) => createHash('sha256').update(key).digest('hex')
 
-  const hashKey = (key: string) => createHash('sha256').update(key).digest('hex')
+const SELLER_COLUMNS = 'name, address, price, network, api_key_prefix, api_key_hash, updated_at, account_type, credential_id'
+
+export async function createSellerStore(
+  dbPath?: string,
+  env: NodeJS.ProcessEnv = process.env,
+) {
+  const { client, target } = await openDatabaseClient(dbPath, env)
+
+  await initializeOnce('seller', target, async () => {
+    await client.execute(`
+      CREATE TABLE IF NOT EXISTS seller (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        name TEXT NOT NULL,
+        address TEXT NOT NULL,
+        price TEXT NOT NULL,
+        network TEXT NOT NULL,
+        api_key_prefix TEXT NOT NULL,
+        api_key_hash TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        account_type TEXT NOT NULL,
+        credential_id TEXT
+      )
+    `)
+
+    const columnsResult = await client.execute('PRAGMA table_info(seller)')
+    const columnNames = new Set(
+      columnsResult.rows.map((row) => String(asRecord(row)?.name ?? '')),
+    )
+    if (!columnNames.has('account_type')) {
+      try {
+        await client.execute("ALTER TABLE seller ADD COLUMN account_type TEXT NOT NULL DEFAULT 'stellar_wallet'")
+      } catch (error) {
+        if (!isDuplicateColumnError(error)) throw error
+      }
+    }
+    if (!columnNames.has('credential_id')) {
+      try {
+        await client.execute('ALTER TABLE seller ADD COLUMN credential_id TEXT')
+      } catch (error) {
+        if (!isDuplicateColumnError(error)) throw error
+      }
+    }
+    await client.execute("UPDATE seller SET network = 'testnet' WHERE network != 'testnet'")
+    await client.execute("UPDATE seller SET credential_id = NULL WHERE credential_id IS NOT NULL AND TRIM(credential_id) = ''")
+  })
+
+  const getSeller = async (db: Client = client): Promise<SellerConfig | undefined> => {
+    const result = await db.execute(`SELECT ${SELLER_COLUMNS} FROM seller WHERE id = 1`)
+    return parseSeller(result.rows[0])
+  }
 
   return {
-    get(): SellerConfig | undefined {
-      return get.get() as SellerConfig | undefined
+    async get(): Promise<SellerConfig | undefined> {
+      return getSeller()
     },
-    create(input: { name: string; address: string; price: string; accountType?: 'stellar_wallet' | 'passkey'; credentialId?: string }) {
-      if (this.get()) throw new Error('A seller is already configured; update its profile instead.')
+
+    async create(input: {
+      name: string
+      address: string
+      price: string
+      accountType?: 'stellar_wallet' | 'passkey'
+      credentialId?: string
+    }): Promise<{ seller: SellerConfig; apiKey: string }> {
+      if (await getSeller()) throw new Error('A seller is already configured; update its profile instead.')
       const apiKey = 'orbit_' + randomBytes(24).toString('base64url')
       const accountType = input.accountType ?? 'stellar_wallet'
       const credentialId = accountType === 'passkey' ? normalizeCredentialId(input.credentialId) : null
-      insert.run(
-        input.name,
-        input.address,
-        input.price,
-        apiKey.slice(0, 12),
-        hashKey(apiKey),
-        new Date().toISOString(),
-        accountType,
-        credentialId,
-      )
-      return { seller: this.get()!, apiKey }
+      try {
+        await client.execute({
+          sql: `
+            INSERT INTO seller (id, name, address, price, network, api_key_prefix, api_key_hash, updated_at, account_type, credential_id)
+            VALUES (1, ?, ?, ?, 'testnet', ?, ?, ?, ?, ?)
+          `,
+          args: [
+            input.name,
+            input.address,
+            input.price,
+            apiKey.slice(0, 12),
+            hashKey(apiKey),
+            new Date().toISOString(),
+            accountType,
+            credentialId,
+          ],
+        })
+      } catch (error) {
+        if (/UNIQUE constraint failed|PRIMARY KEY/i.test(String((error as Error)?.message))) {
+          throw new Error('A seller is already configured; update its profile instead.')
+        }
+        throw error
+      }
+      return { seller: (await getSeller())!, apiKey }
     },
-    updateProfile(input: { name: string; address: string; price: string; accountType?: 'stellar_wallet' | 'passkey'; credentialId?: string }) {
-      if (!this.get()) throw new Error('Create the seller before updating its profile.')
-      const existing = this.get()!
+
+    async updateProfile(input: {
+      name: string
+      address: string
+      price: string
+      accountType?: 'stellar_wallet' | 'passkey'
+      credentialId?: string
+    }): Promise<SellerConfig> {
+      const existing = await getSeller()
+      if (!existing) throw new Error('Create the seller before updating its profile.')
       const accountType = input.accountType ?? existing.account_type
       let credentialId = input.credentialId === undefined
         ? existing.credential_id
@@ -92,32 +155,64 @@ export function createSellerStore(dbPath = '.trajan-orbit/receipts.db') {
           ? normalizeCredentialId(existing.credential_id)
           : null
       }
-      update.run(input.name, input.address, input.price, accountType, credentialId, new Date().toISOString())
-      return this.get()!
+      await client.execute({
+        sql: `
+          UPDATE seller
+          SET name = ?, address = ?, price = ?, account_type = ?, credential_id = ?, updated_at = ?
+          WHERE id = 1
+        `,
+        args: [
+          input.name,
+          input.address,
+          input.price,
+          accountType,
+          credentialId,
+          new Date().toISOString(),
+        ],
+      })
+      return (await getSeller())!
     },
-    updatePasskey(input: { name: string; address: string; price: string; credential_id: string }) {
-      if (!this.get()) throw new Error('Create the seller before updating its profile.')
-      update.run(input.name, input.address, input.price, 'passkey', normalizeCredentialId(input.credential_id), new Date().toISOString())
-      return this.get()!
+
+    async updatePasskey(input: { name: string; address: string; price: string; credential_id: string }): Promise<SellerConfig> {
+      if (!(await getSeller())) throw new Error('Create the seller before updating its profile.')
+      await client.execute({
+        sql: `
+          UPDATE seller
+          SET name = ?, address = ?, price = ?, account_type = 'passkey', credential_id = ?, updated_at = ?
+          WHERE id = 1
+        `,
+        args: [
+          input.name,
+          input.address,
+          input.price,
+          normalizeCredentialId(input.credential_id),
+          new Date().toISOString(),
+        ],
+      })
+      return (await getSeller())!
     },
-    rotateKey() {
-      const existing = get.get() as SellerConfig | undefined
+
+    async rotateKey(): Promise<string> {
+      const existing = await getSeller()
       if (!existing) throw new Error('Create the seller before rotating the API key')
       const apiKey = 'orbit_' + randomBytes(24).toString('base64url')
-      updateKey.run(
-        apiKey.slice(0, 12),
-        hashKey(apiKey),
-        new Date().toISOString(),
-      )
+      await client.execute({
+        sql: 'UPDATE seller SET api_key_prefix = ?, api_key_hash = ?, updated_at = ? WHERE id = 1',
+        args: [apiKey.slice(0, 12), hashKey(apiKey), new Date().toISOString()],
+      })
       return apiKey
     },
-    verifyKey(key: string) {
-      const existing = get.get() as SellerConfig | undefined
+
+    async verifyKey(key: string): Promise<boolean> {
+      const existing = await getSeller()
       if (!existing || !key) return false
       const expected = Buffer.from(existing.api_key_hash, 'hex')
       const actual = Buffer.from(hashKey(key), 'hex')
       return expected.length === actual.length && timingSafeEqual(expected, actual)
     },
-    close() { db.close() },
+
+    close() {
+      client.close()
+    },
   }
 }

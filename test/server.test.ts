@@ -44,6 +44,7 @@ test('seller auth, key rotation, passkey credential rules, and unauthenticated r
   delete env.STELLAR_SECRET
   delete env.PRIVATE_RELAYER_BASE_URL
   delete env.PRIVATE_RELAYER_API_KEY
+  delete env.ORBIT_ADMIN_TOKEN
   delete env.MPP_MODE
   delete env.STELLAR_RECIPIENT
   Object.assign(env, {
