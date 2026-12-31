@@ -33,40 +33,68 @@ The console and seller setup endpoints are intended for a **trusted local develo
 - Separate Stellar Testnet seller and buyer accounts. Both need testnet XLM for fees; the buyer needs testnet USDC for the demo charge, and the seller needs testnet USDC to cash out.
 - For the embedded demo button, a funded buyer secret in local `.env`. It stays on the local seller process and is never sent to the browser. The Varial seller cash-out key is never stored in `.env`.
 
-## Run the full flow
+## How to run
 
-1. Install dependencies:
+**One command starts the local seller and live demo after setup:**
+
+```sh
+npm run dev
+```
+
+It serves the app at `http://127.0.0.1:3001` (landing page, `/setup`, `/demo`, and `/orbit`).
+
+### Setup steps (fresh clone)
+
+1. **Install dependencies** (Node.js 22.12 or later):
 
    ```sh
    npm install
    ```
 
-2. Create/fund Testnet accounts and get buyer testnet USDC. Use [Stellar Lab](https://lab.stellar.org/account/create) and [Friendbot](https://lab.stellar.org/account/fund) for accounts/XLM; fund the buyer with testnet USDC from the [Circle faucet](https://faucet.circle.com/) using **Stellar Testnet**. Configure the seller USDC trustline if required by your wallet/account.
+2. **Create and fund Stellar Testnet accounts.**
+   - Run `npm run setup:testnet` to generate separate buyer and seller `G...`/`S...` keys funded with testnet XLM via Friendbot, or create accounts with [Stellar Lab](https://lab.stellar.org/account/create) and [Friendbot](https://lab.stellar.org/account/fund).
+   - Fund the **buyer** `G...` address with Testnet USDC from the [Circle faucet](https://faucet.circle.com/) using **Stellar Testnet**.
+   - For a classic seller wallet, add the Testnet USDC trustline in `/setup` or Stellar Lab. Passkey smart-account sellers hold USDC directly as an SAC balance.
 
-3. Initialize local configuration:
+3. **Initialize local config:**
 
    ```sh
-   npm run init -- --recipient G... --price 0.01
+   npm run init -- --recipient G_YOUR_SELLER_PUBLIC_KEY --price 0.01
    ```
 
-   The CLI recipient is an optional legacy/fallback value. Passkey or Varial setup can select the live seller recipient in `/setup`. If `.env` already exists, the command does not overwrite it. Set `STELLAR_SECRET` (the **buyer** testnet secret for CLI and embedded demos) and `MPP_SECRET_KEY`; set `PRIVATE_RELAYER_*` for passkey deployment and cash-out. Generate an MPP secret with `openssl rand -hex 32`. Never put the seller secret in `.env`.
+   This writes `trajan-orbit.config.json` and scaffolds `.env` if it does not already exist, including a generated `MPP_SECRET_KEY`. Then edit `.env` and set:
+   - `STELLAR_SECRET` = the **buyer** Testnet secret (`S...`). Never put the seller secret in `.env`.
+   - `STELLAR_RECIPIENT` = the seller `G...` address (passkey/classic setup in `/setup` can set the live recipient later).
+   - Optional passkey deployment/cash-out: `PRIVATE_RELAYER_BASE_URL` and `PRIVATE_RELAYER_API_KEY` (server-only).
+   - Optional MCP/LLM agent: `GROQ_API_KEY` (not needed for the deterministic demo).
 
-4. Start Orbit:
+   Alternatively, copy `.env.example` to `.env` and fill in the placeholders. `.env` is gitignored; never commit real keys.
+
+4. **Check configuration:**
+
+   ```sh
+   npm run doctor
+   ```
+
+   All checks should pass: Stellar Testnet, seller recipient, buyer secret, `MPP_SECRET_KEY`, seller XLM/USDC, and buyer XLM/USDC.
+
+5. **Start the demo:**
 
    ```sh
    npm run dev
    ```
 
-5. Open `http://127.0.0.1:3001/setup`. Choose **Create passkey seller**, sign in with an existing passkey wallet, or connect a classic Varial G-address. Save the seller profile and copy the API key shown after creation. API key rotation invalidates the old key at once.
+6. **Use the demo:**
+   - Open `http://127.0.0.1:3001/setup`. Choose **Create passkey seller**, **Sign in with passkey**, or **Connect Varial wallet**; save the seller profile and copy the API key shown once.
+   - Open `http://127.0.0.1:3001/demo` and click **Run live payment**. The agent receives a `402` challenge, checks its spend policy, signs the Testnet USDC transfer, and receives the paid response and receipt.
+   - Open `http://127.0.0.1:3001/orbit` to inspect live receipts, verify the transaction on Stellar Testnet RPC in **Step 4 · Verify**, and test **Step 3 · Cash out**.
+   - Optional CLI/MCP demos in another terminal: `npm run buyer`, `npm run mcp-buyer`, or `npm run test:e2e`.
 
-6. Select **Run live demo** to make a real Testnet charge with the configured local buyer, or run `npm run buyer` in another terminal. View the receipt in `/orbit` → **Step 2 · Get paid**.
+To run the built server instead of dev mode: `npm run build && npm start`. Never reuse Testnet secrets on mainnet.
 
-7. For cash-out, open `/orbit` → **Step 3 · Cash out**. For a classic wallet, connect the matching Varial G-address and add the USDC trustline if missing. For a passkey seller, connect the passkey and approve the SAC transfer with Touch ID or Face ID. Both account types support USDC amounts; passkey SAC cash-out does not yet attach Stellar text memos.
-8. Open **Step 4 · Verify** and select **Verify** beside a receipt. Confirm the transaction on Stellar Expert.
+### Environment variables
 
-To create buyer/seller keypairs funded with testnet XLM automatically, run `npm run setup:testnet`; it does not fund USDC or store the generated keypairs in the account UI. Never reuse Testnet secrets on mainnet.
-
-## Environment variables
+All variables live in local `.env`; only placeholder names are shown in `.env.example`.
 
 | Name | Purpose |
 |---|---|
@@ -81,6 +109,8 @@ To create buyer/seller keypairs funded with testnet XLM automatically, run `npm 
 | `SELLER_URL` | Buyer URL, defaults to `http://127.0.0.1:3001/api/premium`. |
 | `BUYER_ALLOWED_URLS` | Comma-separated buyer URL allowlist; defaults to `SELLER_URL`. |
 | `BUYER_ALLOWED_RECIPIENT` / `BUYER_ALLOWED_RECIPIENTS` | Comma-separated allowed seller recipients (G- or C-addresses); explicit values override the saved seller profile. Otherwise buyers default to the seller address in `RECEIPT_DB`, then `STELLAR_RECIPIENT`. |
+| `BUYER_ALLOWED_NETWORK` | Buyer policy network; must be `stellar:testnet` (default). Any other value is rejected. |
+| `BUYER_ALLOWED_ASSET_CODE` / `BUYER_ALLOWED_ASSET_ISSUER` / `BUYER_ALLOWED_ASSET_CONTRACT` | Buyer policy asset pinning; defaults to Testnet USDC (`USDC`, issuer `GBBD47IF…`, SAC `CBIELTK6…`). Other assets are rejected. |
 | `BUYER_ALLOWED_TOOLS` | Comma-separated MCP tool allowlist; MCP buyers default to `word_count`. |
 | `BUYER_MAX_PER_CALL` | Buyer per-call USDC cap; defaults to `0.05`. |
 | `BUYER_TASK_BUDGET` | Buyer total task USDC budget; defaults to `0.10`. |
@@ -90,6 +120,23 @@ To create buyer/seller keypairs funded with testnet XLM automatically, run `npm 
 | `PRIVATE_RELAYER_API_KEY` | Server-only relayer API key. Generate a Testnet key and never expose it in browser code or Git. |
 | `GROQ_API_KEY`, `GROQ_MODEL` | Optional Groq MCP-agent demo configuration; no LLM key is required for MPP. |
 | `CHANNEL_CONTRACT`, `COMMITMENT_PUBKEY`, `COMMITMENT_SECRET`, `SIGNER_SECRET`, `SESSION_PRICE_PER_CALL` | Optional experimental Testnet MPP session demo configuration. Keep all secrets local. |
+
+## Verification evidence
+
+Network: **Stellar Testnet** (`stellar:testnet`).
+
+- **Payment asset contract:** Testnet USDC SAC [`CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA`](https://stellar.expert/explorer/testnet/contract/CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA)
+- **USDC issuer:** `GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5`
+- No custom Soroban contract is deployed; Trajan-Orbit uses the official Testnet USDC SAC and Stellar MPP Charge.
+
+Verified Testnet transactions (0.01 USDC each; seller recipient `GDBEBQM24U2SJU62PNFYSI63IMF26FWXAUU5LMSQ5U5WG46DJ53ASRAC`, payer `GD6JJH6KH7Z52KHNKZP6CIICHNVSYYJHYFSRQ7C535IFO32TFSMZAQFQ`):
+
+| Flow | Transaction hash | Ledger | Explorer |
+|---|---|---|---|
+| HTTP paid endpoint (`GET /api/premium`) | `8147e1f7018beba94e403674b2ef03911ae299b0e9943ac0d2e3d83897b0ec5a` | `6535906` | [Stellar Expert](https://stellar.expert/explorer/testnet/tx/8147e1f7018beba94e403674b2ef03911ae299b0e9943ac0d2e3d83897b0ec5a) |
+| MCP paid tool (`/mcp/word_count`) | `754c192f1a1ad00c9645fc21ec4b2bcbf83327b66051c3ba7119a1c89067c895` | `6535912` | [Stellar Expert](https://stellar.expert/explorer/testnet/tx/754c192f1a1ad00c9645fc21ec4b2bcbf83327b66051c3ba7119a1c89067c895) |
+| Earlier HTTP e2e payment | `8ed9c25be3c367d1eac2a6e8d05cc196bd9b61045cf7fc033f1bf1d70951644e` | `6535675` | [Stellar Expert](https://stellar.expert/explorer/testnet/tx/8ed9c25be3c367d1eac2a6e8d05cc196bd9b61045cf7fc033f1bf1d70951644e) |
+| Earlier MCP payment | `1a1da943c334414ea3faab181f3b2bc86ff4c100072cdb54b57a28045061f45f` | `6535718` | [Stellar Expert](https://stellar.expert/explorer/testnet/tx/1a1da943c334414ea3faab181f3b2bc86ff4c100072cdb54b57a28045061f45f) |
 
 ## Architecture and commands
 
