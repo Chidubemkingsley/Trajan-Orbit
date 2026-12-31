@@ -15,6 +15,11 @@ export type SellerConfig = {
   credential_id: string | null
 }
 
+const normalizeCredentialId = (value: string | null | undefined): string | null => {
+  const trimmed = value?.trim()
+  return trimmed ? trimmed : null
+}
+
 export function createSellerStore(dbPath = '.trajan-orbit/receipts.db') {
   mkdirSync(dirname(dbPath), { recursive: true })
   const db = new DatabaseSync(dbPath)
@@ -33,11 +38,12 @@ export function createSellerStore(dbPath = '.trajan-orbit/receipts.db') {
     );
   `)
 
-  const columns = db.prepare("PRAGMA table_info(seller)").all() as Array<{ name: string }>
+  const columns = db.prepare('PRAGMA table_info(seller)').all() as Array<{ name: string }>
   const columnNames = new Set(columns.map((column) => column.name))
   if (!columnNames.has('account_type')) db.exec("ALTER TABLE seller ADD COLUMN account_type TEXT NOT NULL DEFAULT 'stellar_wallet'")
   if (!columnNames.has('credential_id')) db.exec('ALTER TABLE seller ADD COLUMN credential_id TEXT')
   db.exec("UPDATE seller SET network = 'testnet' WHERE network != 'testnet'")
+  db.exec("UPDATE seller SET credential_id = NULL WHERE credential_id IS NOT NULL AND TRIM(credential_id) = ''")
 
   const get = db.prepare('SELECT name, address, price, network, api_key_prefix, api_key_hash, updated_at, account_type, credential_id FROM seller WHERE id = 1')
   const insert = db.prepare(`
@@ -56,6 +62,8 @@ export function createSellerStore(dbPath = '.trajan-orbit/receipts.db') {
     create(input: { name: string; address: string; price: string; accountType?: 'stellar_wallet' | 'passkey'; credentialId?: string }) {
       if (this.get()) throw new Error('A seller is already configured; update its profile instead.')
       const apiKey = 'orbit_' + randomBytes(24).toString('base64url')
+      const accountType = input.accountType ?? 'stellar_wallet'
+      const credentialId = accountType === 'passkey' ? normalizeCredentialId(input.credentialId) : null
       insert.run(
         input.name,
         input.address,
@@ -63,20 +71,33 @@ export function createSellerStore(dbPath = '.trajan-orbit/receipts.db') {
         apiKey.slice(0, 12),
         hashKey(apiKey),
         new Date().toISOString(),
-        input.accountType ?? 'stellar_wallet',
-        input.credentialId ?? null
+        accountType,
+        credentialId,
       )
       return { seller: this.get()!, apiKey }
     },
     updateProfile(input: { name: string; address: string; price: string; accountType?: 'stellar_wallet' | 'passkey'; credentialId?: string }) {
       if (!this.get()) throw new Error('Create the seller before updating its profile.')
       const existing = this.get()!
-      update.run(input.name, input.address, input.price, input.accountType ?? existing.account_type, input.credentialId ?? existing.credential_id, new Date().toISOString())
+      const accountType = input.accountType ?? existing.account_type
+      let credentialId = input.credentialId === undefined
+        ? existing.credential_id
+        : normalizeCredentialId(input.credentialId)
+      if (accountType === 'stellar_wallet') {
+        credentialId = null
+      } else if (input.credentialId === undefined) {
+        // Keep the stored passkey credential only when the setup form omits it
+        // for the same passkey address. Changing address requires a new credential.
+        credentialId = existing.account_type === 'passkey' && existing.address === input.address
+          ? normalizeCredentialId(existing.credential_id)
+          : null
+      }
+      update.run(input.name, input.address, input.price, accountType, credentialId, new Date().toISOString())
       return this.get()!
     },
     updatePasskey(input: { name: string; address: string; price: string; credential_id: string }) {
       if (!this.get()) throw new Error('Create the seller before updating its profile.')
-      update.run(input.name, input.address, input.price, 'passkey', input.credential_id, new Date().toISOString())
+      update.run(input.name, input.address, input.price, 'passkey', normalizeCredentialId(input.credential_id), new Date().toISOString())
       return this.get()!
     },
     rotateKey() {
@@ -92,7 +113,7 @@ export function createSellerStore(dbPath = '.trajan-orbit/receipts.db') {
     },
     verifyKey(key: string) {
       const existing = get.get() as SellerConfig | undefined
-      if (!existing) return false
+      if (!existing || !key) return false
       const expected = Buffer.from(existing.api_key_hash, 'hex')
       const actual = Buffer.from(hashKey(key), 'hex')
       return expected.length === actual.length && timingSafeEqual(expected, actual)

@@ -9,7 +9,15 @@ function setAction(name: string, state: 'running' | 'done' | 'failed', detail: s
   if (stateNode) stateNode.textContent = detail
 }
 
-async function wait(ms: number) { await new Promise((resolve) => setTimeout(resolve, ms)) }
+type Step = { name: string; status: string; detail: string }
+type DemoResult = {
+  error?: string
+  status?: number
+  body?: unknown
+  receipt?: string | null
+  policy?: { maxPerCall?: string; taskBudget?: string; spent?: string; remaining?: string }
+  steps?: Step[]
+}
 
 async function run() {
   const button = $('runDemo') as HTMLButtonElement
@@ -22,30 +30,37 @@ async function run() {
     if (state) state.textContent = 'waiting'
   })
   output.textContent = 'Starting live payment…'
+  setAction('request', 'running', 'GET /api/premium')
   try {
-    setAction('request', 'running', 'sending')
-    await wait(300)
-    setAction('request', 'done', 'GET')
-
-    setAction('challenge', 'running', '402')
-    await wait(300)
-    setAction('challenge', 'done', '0.01 USDC')
-
-    setAction('policy', 'running', 'checking')
-    await wait(300)
-    setAction('policy', 'done', 'allowed')
-
-    setAction('sign', 'running', 'signing')
     const response = await fetch('/api/demo/pay', { method: 'POST' })
-    const body = await response.json()
-    if (!response.ok) throw new Error(body.error || 'Live demo failed')
-    setAction('sign', 'done', 'signed')
+    const result = await response.json().catch(() => ({})) as DemoResult
+    if (!response.ok) {
+      const message = result.error || 'Live demo failed'
+      setAction('request', 'done', 'GET /api/premium')
+      const failedStep = message.toLowerCase().includes('policy')
+        ? 'policy'
+        : message.toLowerCase().includes('receipt') || message.toLowerCase().includes('sign')
+          ? 'sign'
+          : 'challenge'
+      setAction(failedStep, 'failed', message)
+      throw new Error(message)
+    }
 
-    setAction('deliver', 'running', 'verifying')
-    await wait(250)
-    setAction('deliver', 'done', '200 OK')
+    const steps = result.steps ?? []
+    const step = (name: string) => steps.find((entry) => entry.name === name)
+    setAction('request', 'done', step('request')?.detail ?? 'GET /api/premium')
+    setAction('challenge', step('challenge')?.status === 'done' ? 'done' : 'failed', step('challenge')?.detail ?? '402')
+    setAction('policy', step('policy')?.status === 'done' ? 'done' : 'failed', step('policy')?.detail ?? 'allowed')
+    setAction('sign', step('sign')?.status === 'done' ? 'done' : 'failed', step('sign')?.detail ?? 'signed')
+    setAction('deliver', step('deliver')?.status === 'done' ? 'done' : 'failed', step('deliver')?.detail ?? String(result.status ?? 'done'))
 
-    output.textContent = `Payment verified\n${JSON.stringify(body.body, null, 2)}\nReceipt: ${body.receipt ?? 'recorded'}`
+    const policy = result.policy
+    output.textContent = [
+      `Payment settled · HTTP ${result.status ?? 'ok'}`,
+      JSON.stringify(result.body, null, 2),
+      `Receipt: ${result.receipt ?? 'missing'}`,
+      policy ? `Policy: ≤ ${policy.maxPerCall} USDC / call · budget ${policy.taskBudget} USDC · spent ${policy.spent} USDC · remaining ${policy.remaining} USDC` : '',
+    ].filter(Boolean).join('\n')
     frame.src = `/orbit?demo=${Date.now()}#paid`
   } catch (error) {
     const message = (error as Error).message
@@ -56,8 +71,6 @@ async function run() {
     output.textContent = `Demo stopped\n${message}`
   } finally {
     button.disabled = false
-    await wait(2000)
-    frame.contentWindow?.location.reload()
   }
 }
 

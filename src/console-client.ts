@@ -29,8 +29,8 @@ const USDC_TESTNET_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZL
 const USDC_TESTNET = new Asset('USDC', USDC_TESTNET_ISSUER)
 const horizon = new Horizon.Server(TESTNET_HORIZON)
 
-type Meta = { network: string; recipient: string; currency: string; price: string; accountType: 'stellar_wallet' | 'passkey'; credentialId: string | null; explorerBase: string }
-type Receipt = { tx_hash: string; amount: string; currency: string; route: string; payer: string | null; recipient: string; created_at: string }
+type Meta = { network: string; recipient: string; currency: string; price: string; accountType: 'stellar_wallet' | 'passkey'; explorerBase: string; passkeyRelayerConfigured?: boolean }
+type Receipt = { tx_hash: string; amount: string; currency: string; asset_issuer?: string | null; asset_contract?: string | null; route: string; payer: string | null; recipient: string; ledger?: number | null; fee_payer?: string | null; created_at: string }
 const TESTNET_RPC = 'https://soroban-testnet.stellar.org'
 const $ = (id: string) => document.getElementById(id)!
 const short = (value: string | null | undefined) => value ? `${value.slice(0, 6)}…${value.slice(-4)}` : '—'
@@ -63,8 +63,10 @@ function show(tab: string) {
 async function verifyReceipt(hash: string, statusNode: HTMLElement) {
   statusNode.textContent = 'Checking Stellar Testnet RPC…'
   try {
-    const result = await api<{ status: string; verified: boolean }>(`/verify/${encodeURIComponent(hash)}`)
-    statusNode.textContent = result.verified ? `Verified · ${result.status}` : `Not finalized · ${result.status}`
+    const result = await api<{ status: string; verified: boolean; reason?: string; ledger?: number }>(`/verify/${encodeURIComponent(hash)}`)
+    statusNode.textContent = result.verified
+      ? `Verified · ${result.status}${result.ledger ? ` · ledger ${result.ledger}` : ''}`
+      : `Not verified · ${result.reason ?? result.status}`
   } catch (error) {
     statusNode.textContent = (error as Error).message
   }
@@ -95,6 +97,7 @@ function renderVerifyRows(receipts: Receipt[]) {
 async function loadConsole() {
   try {
     meta = await api<Meta>('/meta')
+    if (connectedAddress && connectedAddress !== meta.recipient) connectedAddress = ''
     const addressLink = $('recipient') as HTMLAnchorElement
     addressLink.textContent = short(meta.recipient)
     addressLink.href = meta.explorerBase.replace(/tx\/$/, 'account/') + meta.recipient
@@ -111,7 +114,12 @@ async function loadConsole() {
       $('connectWallet').textContent = 'Connect passkey seller'
       $('addTrustline').textContent = 'Passkey USDC balance'
       ;($('cashoutDestination') as HTMLInputElement).placeholder = 'G... or C...'
-      ;($('cashoutResult') as HTMLElement).textContent = 'Passkey smart-account cash-out: approve with Touch ID or Face ID.'
+      ;($('cashoutResult') as HTMLElement).textContent = meta.passkeyRelayerConfigured === false
+        ? 'Passkey seller is configured, but PRIVATE_RELAYER_BASE_URL and PRIVATE_RELAYER_API_KEY are required for passkey cash-out transfers.'
+        : 'Passkey smart-account cash-out: approve with Touch ID or Face ID.'
+    } else {
+      const passkeyButton = document.getElementById('connectPasskey')
+      if (passkeyButton) passkeyButton.classList.add('hidden')
     }
 
     const [stats, receipts] = await Promise.all([
@@ -145,10 +153,10 @@ async function loadConsole() {
     receipts.forEach((receipt) => seenReceipts.add(receipt.tx_hash))
     if (newlySeen.length) {
       const latest = newlySeen[0]!
-      $('agentActivity').innerHTML = `<span class="pulse"></span><span><strong>Agent paid ${esc(latest.amount)} USDC</strong> · ${esc(short(latest.payer))} → /api/premium · verified</span>`
+      $('agentActivity').innerHTML = `<span class="pulse"></span><span><strong>Agent paid ${esc(latest.amount)} USDC</strong> · ${esc(short(latest.payer))} → ${esc(latest.route)} · recorded; verify in Step 4</span>`
     } else if (receipts[0]) {
       const latest = receipts[0]
-      $('agentActivity').innerHTML = `<span class="pulse"></span><span>Latest agent activity: <strong>${esc(latest.amount)} USDC</strong> paid to the seller</span>`
+      $('agentActivity').innerHTML = `<span class="pulse"></span><span>Latest agent activity: <strong>${esc(latest.amount)} USDC</strong> paid for ${esc(latest.route)}</span>`
     }
     $('rows').querySelectorAll<HTMLTableRowElement>('tr[data-hash]').forEach((row) => {
       row.addEventListener('click', () => void openReceipt(row.dataset.hash!))
@@ -163,7 +171,8 @@ async function openReceipt(hash: string) {
   const receipt = await api<Receipt & { ledger: number | null }>(`/receipts/${encodeURIComponent(hash)}`)
   $('receiptBody').innerHTML = [
     ['Called', receipt.route], ['Paid', `${receipt.amount} ${receipt.currency}`], ['By', receipt.payer ?? '—'],
-    ['To', receipt.recipient], ['Transaction', receipt.tx_hash], ['Ledger', receipt.ledger ?? 'pending'], ['Time', when(receipt.created_at)],
+    ['To', receipt.recipient], ['Asset', receipt.asset_issuer ? `${receipt.currency}:${receipt.asset_issuer}` : receipt.currency],
+    ['Fee payer', receipt.fee_payer ?? '—'], ['Transaction', receipt.tx_hash], ['Ledger', receipt.ledger ?? 'pending'], ['Time', when(receipt.created_at)],
   ].map(([label, value]) => `<dt>${esc(label)}</dt><dd>${esc(value)}</dd>`).join('')
   ;($('receiptExplorer') as HTMLAnchorElement).href = meta.explorerBase + receipt.tx_hash
   ;($('receipt') as HTMLDialogElement).showModal()
@@ -177,10 +186,32 @@ function amountToStroops(value: string): bigint {
   return BigInt(whole!) * 10_000_000n + BigInt(fraction.padEnd(7, '0') || '0')
 }
 
+function passkeyAmount(value: string): number {
+  const stroops = amountToStroops(value)
+  if (stroops > 1_000_000n * 10_000_000n) {
+    throw new Error('Passkey cash-out is limited to 1,000,000 USDC per transfer.')
+  }
+  if (stroops > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error('Amount is too large to sign safely with a passkey.')
+  }
+  const numeric = Number(value)
+  if (!Number.isFinite(numeric) || numeric <= 0) {
+    throw new Error('Enter a positive USDC amount with up to 7 decimal places.')
+  }
+  if (!Number.isSafeInteger(Math.round(numeric * 10_000_000)) || Math.round(numeric * 10_000_000) !== Number(stroops)) {
+    throw new Error('Enter a USDC amount with at most 7 decimal places and a safe numeric magnitude.')
+  }
+  return numeric
+}
+
 async function connectSellerWallet() {
+  // Clear stale state before prompting so a wallet switched to the wrong
+  // account cannot leave a previously valid address cached.
+  connectedAddress = ''
+  $('walletAddress').textContent = ''
   let address: string
   if (meta.accountType === 'passkey') {
-    const result = await passkeyKit.connectWallet({ prompt: true, contractId: meta.recipient, credentialId: meta.credentialId || undefined })
+    const result = await passkeyKit.connectWallet({ prompt: true, fresh: true })
     if (!result?.contractId) throw new Error('No passkey seller wallet was found.')
     address = result.contractId
   } else {
@@ -203,7 +234,7 @@ async function addUsdcTrustline() {
       result.textContent = 'Passkey sellers hold USDC as an SAC contract balance; no classic G-address trustline is needed.'
       return
     }
-    const sellerAddress = connectedAddress || await connectSellerWallet()
+    const sellerAddress = connectedAddress === meta.recipient ? connectedAddress : await connectSellerWallet()
 
     let account
     try {
@@ -260,16 +291,15 @@ async function cashOut(event: SubmitEvent) {
   try {
     if (meta.accountType === 'passkey') {
       await connectSellerWallet()
+      const transferAmount = passkeyAmount(amount)
       result.textContent = 'Approve the USDC transfer with your passkey…'
-      const transfer = await passkeyKit.transfer(PASSKEY_USDC_SAC, destination, Number(amount), {
-        credentialId: meta.credentialId || undefined,
-      })
+      const transfer = await passkeyKit.transfer(PASSKEY_USDC_SAC, destination, transferAmount)
       if (!transfer.success) throw new Error(transfer.error.message || 'Passkey USDC transfer failed.')
       result.innerHTML = `Cash-out confirmed · ${esc(amount)} USDC · <a href="https://stellar.expert/explorer/testnet/tx/${encodeURIComponent(transfer.hash)}" target="_blank" rel="noreferrer">View transaction</a>`
       ;($('cashoutForm') as HTMLFormElement).reset()
       return
     }
-    const sellerAddress = connectedAddress || await connectSellerWallet()
+    const sellerAddress = connectedAddress === meta.recipient ? connectedAddress : await connectSellerWallet()
 
     let sellerAccount
     try {
@@ -339,10 +369,20 @@ const tabHash = location.hash.slice(1)
 show(['setup', 'paid', 'cashout', 'verify'].includes(tabHash) ? tabHash : 'setup')
 $('closeReceipt').addEventListener('click', () => ($('receipt') as HTMLDialogElement).close())
 $('refresh').addEventListener('click', () => void loadConsole())
-$('connectWallet').addEventListener('click', async () => {
-  try { await connectSellerWallet(); $('cashoutResult').textContent = 'Seller wallet connected on Stellar Testnet.' }
-  catch (error) { $('cashoutResult').textContent = (error as Error).message }
-})
+const connectWalletHandler = async () => {
+  const result = $('cashoutResult')
+  try {
+    await connectSellerWallet()
+    result.textContent = meta.accountType === 'passkey'
+      ? 'Passkey seller connected on Stellar Testnet.'
+      : 'Seller wallet connected on Stellar Testnet.'
+  } catch (error) {
+    result.textContent = (error as Error).message
+  }
+}
+$('connectWallet').addEventListener('click', () => void connectWalletHandler())
+const connectPasskeyButton = document.getElementById('connectPasskey')
+if (connectPasskeyButton) connectPasskeyButton.addEventListener('click', () => void connectWalletHandler())
 $('addTrustline').addEventListener('click', () => void addUsdcTrustline())
 $('cashoutForm').addEventListener('submit', (event) => void cashOut(event as SubmitEvent))
 void loadConsole()

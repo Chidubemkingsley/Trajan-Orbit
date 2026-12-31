@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { Keypair } from '@stellar/stellar-sdk'
+import { Keypair, StrKey } from '@stellar/stellar-sdk'
+import { DatabaseSync } from 'node:sqlite'
 import { createSellerStore } from '../src/seller.ts'
 
 test('seller setup generates a one-time API key and stores only its hash', () => {
@@ -33,6 +34,94 @@ test('seller setup generates a one-time API key and stores only its hash', () =>
   assert.notEqual(rotated, created.apiKey)
   assert.equal(store.verifyKey(created.apiKey), false)
   assert.equal(store.verifyKey(rotated), true)
+  store.close()
+  rmSync(directory, { recursive: true, force: true })
+})
+test('seller passkey credentials are kept only for the same address and cleared for classic wallets', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'trajan-orbit-seller-cred-'))
+  const store = createSellerStore(join(directory, 'receipts.db'))
+  const passkeyA = StrKey.encodeContract(Buffer.alloc(32, 1))
+  const passkeyB = StrKey.encodeContract(Buffer.alloc(32, 2))
+  const classic = Keypair.random().publicKey()
+
+  const created = store.create({
+    name: 'Passkey Seller',
+    address: passkeyA,
+    price: '0.01',
+    accountType: 'passkey',
+    credentialId: '  credential-a  ',
+  })
+  assert.equal(created.seller.account_type, 'passkey')
+  assert.equal(created.seller.credential_id, 'credential-a')
+
+  // Omitting the credential for the same address preserves the stored one.
+  const sameAddress = store.updateProfile({ name: 'Renamed', address: passkeyA, price: '0.02', accountType: 'passkey' })
+  assert.equal(sameAddress.credential_id, 'credential-a')
+
+  // Changing passkey address without a new credential clears it.
+  const changedWithoutCredential = store.updateProfile({ name: 'Changed', address: passkeyB, price: '0.02', accountType: 'passkey' })
+  assert.equal(changedWithoutCredential.credential_id, null)
+
+  // Supplying a new credential for the new address stores it.
+  const changedWithCredential = store.updateProfile({ name: 'Changed', address: passkeyB, price: '0.02', accountType: 'passkey', credentialId: 'credential-b' })
+  assert.equal(changedWithCredential.credential_id, 'credential-b')
+
+  // Switching to a classic wallet clears the passkey credential.
+  const classicSeller = store.updateProfile({ name: 'Classic', address: classic, price: '0.02', accountType: 'stellar_wallet', credentialId: 'ignored' })
+  assert.equal(classicSeller.account_type, 'stellar_wallet')
+  assert.equal(classicSeller.credential_id, null)
+
+  // Blank credential values normalize to null.
+  const blankCredential = store.updateProfile({ name: 'Passkey Blank', address: passkeyA, price: '0.02', accountType: 'passkey', credentialId: '   ' })
+  assert.equal(blankCredential.credential_id, null)
+
+  store.close()
+  rmSync(directory, { recursive: true, force: true })
+})
+
+test('seller key rotation requires an existing seller and rejects blank keys', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'trajan-orbit-seller-rotate-'))
+  const store = createSellerStore(join(directory, 'receipts.db'))
+  assert.throws(() => store.rotateKey(), /Create the seller before rotating/)
+  assert.equal(store.verifyKey(''), false)
+
+  const created = store.create({ name: 'Seller', address: Keypair.random().publicKey(), price: '0.01' })
+  const rotated = store.rotateKey()
+  assert.match(rotated, /^orbit_/)
+  assert.notEqual(rotated, created.apiKey)
+  assert.equal(store.verifyKey(created.apiKey), false)
+  assert.equal(store.verifyKey(rotated), true)
+  assert.equal(store.verifyKey(''), false)
+  assert.equal(store.verifyKey('orbit_wrong'), false)
+  store.close()
+  rmSync(directory, { recursive: true, force: true })
+})
+
+test('seller store migrates legacy rows to Testnet and removes blank credential IDs', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'trajan-orbit-seller-migrate-'))
+  const dbPath = join(directory, 'receipts.db')
+  const legacy = new DatabaseSync(dbPath)
+  legacy.exec(`
+    CREATE TABLE seller (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      name TEXT NOT NULL,
+      address TEXT NOT NULL,
+      price TEXT NOT NULL,
+      network TEXT NOT NULL,
+      api_key_prefix TEXT NOT NULL,
+      api_key_hash TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    INSERT INTO seller (id, name, address, price, network, api_key_prefix, api_key_hash, updated_at)
+    VALUES (1, 'Legacy', 'GD6JJH6KH7Z52KHNKZP6CIICHNVSYYJHYFSRQ7C535IFO32TFSMZAQFQ', '0.01', 'public', 'orbit_legacy', 'not-a-valid-hash', '2026-01-01T00:00:00.000Z');
+  `)
+  legacy.close()
+
+  const store = createSellerStore(dbPath)
+  const seller = store.get()!
+  assert.equal(seller.network, 'testnet')
+  assert.equal(seller.account_type, 'stellar_wallet')
+  assert.equal(seller.credential_id, null)
   store.close()
   rmSync(directory, { recursive: true, force: true })
 })

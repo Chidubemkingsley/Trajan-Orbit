@@ -1,40 +1,85 @@
 import { serve } from '@hono/node-server'
-import { USDC_SAC_TESTNET } from '@stellar/mpp'
 import { stellar } from '@stellar/mpp/charge/server'
 import { Hono } from 'hono'
 import { Mppx, Store } from 'mppx/server'
 import { createConsole } from './console.js'
-import { Keypair, rpc, StrKey } from '@stellar/stellar-sdk'
+import { Keypair, StrKey } from '@stellar/stellar-sdk'
 import { Mppx as MppxClient } from 'mppx/client'
 import { stellar as stellarClient } from '@stellar/mpp/charge/client'
 import { createReceiptLog } from './receipt-log.js'
 import { createSellerStore } from './seller.js'
 import { readFileSync } from 'node:fs'
+import {
+  STELLAR_TESTNET_NETWORK,
+  TESTNET_EXPLORER_BASE,
+  TESTNET_USDC_CODE,
+  TESTNET_USDC_ISSUER,
+  TESTNET_USDC_SAC,
+} from './testnet-constants.js'
+import { formatStroops, parsePositiveUsdc } from './amounts.js'
+import {
+  BuyerPolicy,
+  BuyerPolicyError,
+  createBuyerPolicy,
+  type AuthorizedPayment,
+} from './policy.js'
+import { checkTestnetUsdcAccount, inspectStellarTransaction, readSacBalance, verifyReceiptTransaction } from './stellar-tx.js'
+import { recordPaymentReceipt } from './receipt-recording.js'
+import { isValidRelayerBaseUrl, normalizeRelayerResponse, validateRelayerPayload } from './relayer.js'
+
+if (process.env.STELLAR_NETWORK && process.env.STELLAR_NETWORK !== 'testnet') {
+  throw new Error('Trajan-Orbit supports Stellar Testnet only.')
+}
+if (process.env.MPP_MODE && process.env.MPP_MODE !== 'pull' && process.env.MPP_MODE !== 'push') {
+  throw new Error('MPP_MODE must be either "pull" or "push".')
+}
 
 const mppSecretKey = process.env.MPP_SECRET_KEY
 const port = Number(process.env.PORT ?? 3001)
 const price = process.env.PRICE_PER_CALL ?? '0.01'
-const currency = USDC_SAC_TESTNET
-const networkId = 'stellar:testnet'
-const explorerBase = 'https://stellar.expert/explorer/testnet/tx/'
+const currency = TESTNET_USDC_SAC
+const networkId = STELLAR_TESTNET_NETWORK
+const explorerBase = TESTNET_EXPLORER_BASE
 const receiptDb = process.env.RECEIPT_DB ?? '.trajan-orbit/receipts.db'
 const receiptLog = createReceiptLog(receiptDb)
 const sellerStore = createSellerStore(receiptDb)
+const mppMode = process.env.MPP_MODE === 'push' ? 'push' : 'pull'
 
 const LANDING_PAGE = readFileSync(new URL('./landing.html', import.meta.url), 'utf8')
 const SETUP_PAGE = readFileSync(new URL('./setup.html', import.meta.url), 'utf8')
 const DEMO_PAGE = readFileSync(new URL('./demo.html', import.meta.url), 'utf8')
 
-let recipient = process.env.STELLAR_RECIPIENT || sellerStore.get()?.address || ''
+let recipient = sellerStore.get()?.address || process.env.STELLAR_RECIPIENT || ''
 
-if (!mppSecretKey || mppSecretKey.length < 32) {
-  throw new Error('Set MPP_SECRET_KEY to a random secret at least 32 characters long.')
+if (!mppSecretKey || mppSecretKey.length < 32 || mppSecretKey === 'replace_with_a_long_random_secret') {
+  throw new Error('Set MPP_SECRET_KEY to a real random secret at least 32 characters long (for example: openssl rand -hex 32).')
+}
+if (price && (!/^(0|[1-9]\d*)(\.\d{1,7})?$/.test(price) || Number(price) <= 0)) {
+  throw new Error('PRICE_PER_CALL must be a positive USDC amount with up to 7 decimal places.')
 }
 
 const feePayerSecret = process.env.FEE_PAYER_SECRET
 const feePayer = feePayerSecret
   ? { envelopeSigner: Keypair.fromSecret(feePayerSecret) }
   : undefined
+
+const relayerSettings = () => {
+  const baseUrl = process.env.PRIVATE_RELAYER_BASE_URL?.trim()
+  const apiKey = process.env.PRIVATE_RELAYER_API_KEY?.trim()
+  if (!baseUrl || !apiKey) {
+    return {
+      configured: false as const,
+      error: 'Set PRIVATE_RELAYER_BASE_URL and PRIVATE_RELAYER_API_KEY for passkey wallet deployment and fees.',
+    }
+  }
+  if (!isValidRelayerBaseUrl(baseUrl)) {
+    return {
+      configured: false as const,
+      error: 'PRIVATE_RELAYER_BASE_URL must be an HTTPS URL (localhost HTTP is allowed for local testing).',
+    }
+  }
+  return { configured: true as const, baseUrl, apiKey }
+}
 
 const createPayments = (paymentRecipient: string) => Mppx.create({
   secretKey: mppSecretKey,
@@ -50,13 +95,62 @@ const createPayments = (paymentRecipient: string) => Mppx.create({
 })
 let payments = recipient ? createPayments(recipient) : null
 
+const attachPaymentListener = (paymentInstance: NonNullable<typeof payments>) => {
+  paymentInstance.on('payment.success', async (context) => {
+    try {
+      await recordPaymentReceipt(receiptLog, context, {
+        defaultRoute: '/api/premium',
+        defaultRecipient: recipient,
+        fallbackPrice: sellerStore.get()?.price ?? price,
+        network: networkId,
+      })
+    } catch (error) {
+      console.error('Failed to record payment receipt:', (error as Error).message)
+    }
+  })
+}
+if (payments) attachPaymentListener(payments)
+
 const app = new Hono()
 
-app.get('/api/setup/status', async (context) => {
-  const seller = sellerStore.get()
-  if (!seller) return context.json({ configured: false })
+const extractApiKey = (context: { req: { header: (name: string) => string | undefined } }) => {
+  const authorization = context.req.header('authorization') ?? ''
+  const bearer = authorization.match(/^Bearer\s+(.+)$/i)
+  if (bearer?.[1]) return bearer[1].trim()
+  return context.req.header('x-api-key')?.trim() ?? ''
+}
+
+const requireSellerKey = (context: { req: { header: (name: string) => string | undefined } }) => {
+  const key = extractApiKey(context)
+  return Boolean(key && sellerStore.verifyKey(key))
+}
+
+/** Reject cross-origin browser requests to local state-changing endpoints. */
+const hasValidOrigin = (context: { req: { header: (name: string) => string | undefined; url: string } }) => {
+  const origin = context.req.header('origin')
+  if (!origin) return true
   try {
-    await checkTestnetUsdcAccount(recipient, 'seller')
+    return origin === new URL(context.req.url).origin
+  } catch {
+    return false
+  }
+}
+
+app.get('/api/setup/status', async (context) => {
+  const relayer = relayerSettings()
+  const seller = sellerStore.get()
+  const passkeyRelayerConfigured = relayer.configured
+  if (!seller) {
+    return context.json({
+      configured: false,
+      network: networkId,
+      asset: `${TESTNET_USDC_CODE}:${TESTNET_USDC_ISSUER}`,
+      passkeyRelayerConfigured,
+    })
+  }
+  const activeRecipient = seller.address || recipient
+  try {
+    const account = await checkTestnetUsdcAccount(activeRecipient, 'seller')
     return context.json({
       configured: true,
       name: seller.name,
@@ -65,8 +159,9 @@ app.get('/api/setup/status', async (context) => {
       network: seller.network,
       apiKeyPrefix: seller.api_key_prefix,
       accountType: seller.account_type,
-      credentialId: seller.credential_id,
       ready: true,
+      balance: account.balance ?? null,
+      passkeyRelayerConfigured,
     })
   } catch (error) {
     return context.json({
@@ -77,15 +172,23 @@ app.get('/api/setup/status', async (context) => {
       network: seller.network,
       apiKeyPrefix: seller.api_key_prefix,
       accountType: seller.account_type,
-      credentialId: seller.credential_id,
       ready: false,
       readinessError: (error as Error).message,
+      passkeyRelayerConfigured,
     })
   }
 })
 
 app.post('/api/setup', async (context) => {
-  const body = await context.req.json().catch(() => ({})) as { name?: string; address?: string; price?: string; network?: string; accountType?: 'stellar_wallet' | 'passkey'; credentialId?: string }
+  if (!hasValidOrigin(context)) return context.json({ error: 'origin mismatch' }, 403)
+  const body = await context.req.json().catch(() => ({})) as {
+    name?: string
+    address?: string
+    price?: string
+    network?: string
+    accountType?: string
+    credentialId?: string
+  }
   const name = body.name?.trim()
   const address = body.address?.trim()
   const setupPrice = body.price?.trim() ?? '0.01'
@@ -93,28 +196,92 @@ app.post('/api/setup', async (context) => {
   if (body.network && body.network !== 'testnet') return context.json({ error: 'network: Trajan-Orbit supports Stellar Testnet only' }, 400)
   const validAddress = Boolean(address && (StrKey.isValidEd25519PublicKey(address) || StrKey.isValidContract(address)))
   if (!validAddress) return context.json({ error: 'address: enter a valid Stellar G-address or C-address' }, 400)
-  if (!/^\d+(\.\d{1,7})?$/.test(setupPrice) || Number(setupPrice) <= 0) return context.json({ error: 'price: positive number, up to 7 decimals' }, 400)
+  try {
+    parsePositiveUsdc(setupPrice)
+  } catch {
+    return context.json({ error: 'price: positive number, up to 7 decimals' }, 400)
+  }
+  if (body.accountType && body.accountType !== 'stellar_wallet' && body.accountType !== 'passkey') {
+    return context.json({ error: 'accountType: must be "stellar_wallet" or "passkey"' }, 400)
+  }
+  const existing = sellerStore.get()
+  const accountType: 'stellar_wallet' | 'passkey' = body.accountType
+    ? body.accountType as 'stellar_wallet' | 'passkey'
+    : (StrKey.isValidContract(address!) ? 'passkey' : 'stellar_wallet')
+  const rawCredentialId = body.credentialId?.trim() || undefined
+  const existingCredentialId = existing?.account_type === 'passkey' && existing.credential_id?.trim()
+    ? existing.credential_id.trim()
+    : undefined
+  if (accountType === 'passkey') {
+    if (!StrKey.isValidContract(address!)) {
+      return context.json({ error: 'address: passkey sellers must use a Stellar C-address smart account' }, 400)
+    }
+    const reusingSameAddress = existing?.account_type === 'passkey' && existing.address === address
+    if (!rawCredentialId && (!existingCredentialId || !reusingSameAddress)) {
+      return context.json({ error: 'credentialId: create or connect a passkey seller before saving' }, 400)
+    }
+  } else if (!StrKey.isValidEd25519PublicKey(address!)) {
+    return context.json({ error: 'address: classic wallet sellers must use a Stellar G-address' }, 400)
+  }
 
   try {
-    const existing = sellerStore.get()
     if (existing) {
-      const seller = sellerStore.updateProfile({ name, address: address!, price: setupPrice, accountType: body.accountType, credentialId: body.credentialId })
+      const seller = sellerStore.updateProfile({
+        name,
+        address: address!,
+        price: setupPrice,
+        accountType,
+        ...(rawCredentialId ? { credentialId: rawCredentialId } : {}),
+      })
       recipient = address!
       payments = createPayments(recipient)
       attachPaymentListener(payments)
-      return context.json({ seller: { name: seller.name, address: seller.address, price: seller.price, network: seller.network, apiKeyPrefix: seller.api_key_prefix, accountType: seller.account_type, credentialId: seller.credential_id }, updated: true, restartRequired: false })
+      return context.json({
+        seller: {
+          name: seller.name,
+          address: seller.address,
+          price: seller.price,
+          network: seller.network,
+          apiKeyPrefix: seller.api_key_prefix,
+          accountType: seller.account_type,
+        },
+        updated: true,
+        restartRequired: false,
+      })
     }
-    const created = sellerStore.create({ name, address: address!, price: setupPrice, accountType: body.accountType, credentialId: body.credentialId })
+    const created = sellerStore.create({
+      name,
+      address: address!,
+      price: setupPrice,
+      accountType,
+      ...(rawCredentialId ? { credentialId: rawCredentialId } : {}),
+    })
     recipient = address!
     payments = createPayments(recipient)
     attachPaymentListener(payments)
-    return context.json({ seller: { name: created.seller.name, address: created.seller.address, price: created.seller.price, network: created.seller.network, accountType: created.seller.account_type, credentialId: created.seller.credential_id }, apiKey: created.apiKey, updated: false, restartRequired: false }, 201)
+    return context.json({
+      seller: {
+        name: created.seller.name,
+        address: created.seller.address,
+        price: created.seller.price,
+        network: created.seller.network,
+        accountType: created.seller.account_type,
+      },
+      apiKey: created.apiKey,
+      updated: false,
+      restartRequired: false,
+    }, 201)
   } catch (error) {
     return context.json({ error: (error as Error).message }, 409)
   }
 })
 
 app.post('/api/setup/rotate-key', (context) => {
+  if (!hasValidOrigin(context)) return context.json({ error: 'origin mismatch' }, 403)
+  if (!sellerStore.get()) return context.json({ error: 'Create the seller before rotating its API key.' }, 400)
+  if (!requireSellerKey(context)) {
+    return context.json({ error: 'Provide the current seller API key in Authorization: Bearer <key> or x-api-key.' }, 401)
+  }
   try {
     return context.json({ apiKey: sellerStore.rotateKey() })
   } catch (error) {
@@ -122,49 +289,143 @@ app.post('/api/setup/rotate-key', (context) => {
   }
 })
 
+app.get('/api/seller/me', (context) => {
+  if (!requireSellerKey(context)) return context.json({ error: 'Invalid or missing seller API key.' }, 401)
+  const seller = sellerStore.get()
+  if (!seller) return context.json({ error: 'No seller configured.' }, 404)
+  return context.json({
+    name: seller.name,
+    address: seller.address,
+    price: seller.price,
+    network: seller.network,
+    accountType: seller.account_type,
+    apiKeyPrefix: seller.api_key_prefix,
+    updatedAt: seller.updated_at,
+  })
+})
+
+app.get('/api/seller/receipts', (context) => {
+  if (!requireSellerKey(context)) return context.json({ error: 'Invalid or missing seller API key.' }, 401)
+  const seller = sellerStore.get()
+  if (!seller) return context.json({ error: 'No seller configured.' }, 404)
+  const all = context.req.query('all') === '1' || context.req.query('all') === 'true'
+  const limitRaw = Number(context.req.query('limit') ?? 50)
+  const offsetRaw = Number(context.req.query('offset') ?? 0)
+  const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.trunc(limitRaw), 1), 200) : 50
+  const offset = Number.isFinite(offsetRaw) ? Math.max(Math.trunc(offsetRaw), 0) : 0
+  return context.json(receiptLog.list(limit, offset, all ? null : seller.address))
+})
+
 app.post('/api/passkey/send', async (context) => {
-  const baseUrl = process.env.PRIVATE_RELAYER_BASE_URL?.replace(/\/$/, '')
-  const apiKey = process.env.PRIVATE_RELAYER_API_KEY
-  if (!baseUrl || !apiKey) return context.json({ error: 'Set PRIVATE_RELAYER_BASE_URL and PRIVATE_RELAYER_API_KEY for passkey wallet deployment and fees.' }, 503)
-  const body = await context.req.json().catch(() => null) as { func?: string; auth?: string[]; xdr?: string } | null
-  if (!body || typeof body !== 'object') return context.json({ error: 'invalid relayer payload' }, 400)
-  if (body.func && body.xdr) return context.json({ error: 'payload must contain either func/auth or xdr, not both' }, 400)
-  if (!body.func && !body.xdr) return context.json({ error: 'missing relayer transaction payload' }, 400)
-  const origin = context.req.header('origin')
-  const host = new URL(context.req.url).origin
-  if (origin && origin !== host) return context.json({ error: 'origin mismatch' }, 403)
+  if (!hasValidOrigin(context)) return context.json({ success: false, error: 'origin mismatch' }, 403)
+  const relayer = relayerSettings()
+  if (!relayer.configured) return context.json({ success: false, error: relayer.error }, 503)
+  const body = await context.req.json().catch(() => null)
+  const validated = validateRelayerPayload(body)
+  if (!validated.ok) return context.json({ success: false, error: validated.error }, 400)
   try {
-    const params = body.func ? { func: body.func, auth: body.auth } : { xdr: body.xdr }
-    const response = await fetch(`${baseUrl}/`, {
+    const response = await fetch(`${relayer.baseUrl.replace(/\/$/, '')}/`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({ params }),
-      signal: AbortSignal.timeout(30_000),
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${relayer.apiKey}`,
+      },
+      body: JSON.stringify({ params: validated.params }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(90_000),
     })
-    const result = await response.json().catch(() => ({ error: 'invalid relayer response' }))
-    return context.json(result, response.status as any)
+    const payload = await response.json().catch(() => null)
+    const normalized = normalizeRelayerResponse(response.status, payload)
+    return context.json(normalized.body, normalized.status as any)
   } catch (error) {
-    return context.json({ error: (error as Error).message }, 502)
+    return context.json({ success: false, error: (error as Error).message }, 502)
   }
 })
 
 app.post('/api/demo/pay', async (context) => {
+  if (!hasValidOrigin(context)) return context.json({ error: 'origin mismatch' }, 403)
   const secret = process.env.STELLAR_SECRET
   if (!secret?.startsWith('S')) return context.json({ error: 'Set STELLAR_SECRET to the funded testnet buyer secret in .env.' }, 400)
+  if (!recipient) return context.json({ error: 'Create a seller and configure a Stellar receiving address first.' }, 503)
+  const currentPrice = sellerStore.get()?.price ?? price
+  const demoUrl = `http://127.0.0.1:${port}/api/premium`
+  let demoPolicy: BuyerPolicy | undefined
   try {
-    await checkTestnetUsdcAccount(recipient, 'seller')
-    const keypair = Keypair.fromSecret(secret)
-    await checkTestnetUsdcAccount(keypair.publicKey(), 'buyer')
-    const demo = MppxClient.create({
-      methods: [stellarClient.charge({ keypair, mode: 'pull', onProgress() {} })],
-      polyfill: false,
+    demoPolicy = createBuyerPolicy({
+      recipient,
+      allowedUrls: [demoUrl],
+      maxPerCall: process.env.BUYER_MAX_PER_CALL,
+      taskBudget: process.env.BUYER_TASK_BUDGET,
     })
-    const response = await demo.fetch(`http://127.0.0.1:${port}/api/premium`)
+    const keypair = Keypair.fromSecret(secret)
+    const priceStroops = parsePositiveUsdc(currentPrice)
+    const [sellerAccount, buyerAccount] = await Promise.all([
+      checkTestnetUsdcAccount(recipient, 'seller'),
+      checkTestnetUsdcAccount(keypair.publicKey(), 'buyer'),
+    ])
+    if (buyerAccount.balanceStroops === undefined || buyerAccount.balanceStroops < priceStroops) {
+      throw new Error(
+        `Buyer account ${keypair.publicKey()} has ${buyerAccount.balance ?? '0'} testnet USDC but needs ${currentPrice} USDC for this call.`,
+      )
+    }
+    demoPolicy.assertUrlAllowed(demoUrl)
+    let authorized: AuthorizedPayment | null = null
+    const demo = MppxClient.create({
+      methods: [stellarClient.charge({ keypair, mode: mppMode, onProgress() {} })],
+      polyfill: false,
+      onChallenge: async (challenge) => {
+        authorized = demoPolicy!.authorizeChallenge(challenge)
+        return undefined
+      },
+    })
+    const response = await demo.fetch(demoUrl)
     const body = await response.text()
     const receipt = response.headers.get('payment-receipt')
-    return context.json({ status: response.status, body: (() => { try { return JSON.parse(body) } catch { return body } })(), receipt }, response.ok ? 200 : 502)
+    let parsedBody: unknown = body
+    try {
+      parsedBody = JSON.parse(body)
+    } catch {}
+    const paidAuth = authorized as AuthorizedPayment | null
+    if (response.ok) {
+      if (!receipt) throw new Error('Paid response did not include a payment-receipt header.')
+      if (!paidAuth) throw new Error('Payment succeeded without a buyer-policy authorization.')
+      demoPolicy.recordSpend(paidAuth.amountStroops, receipt, paidAuth.recipient)
+    }
+    const paidAmount = paidAuth ? formatStroops(paidAuth.amountStroops) : currentPrice
+    const steps = [
+      { name: 'request', status: 'done', detail: 'GET /api/premium' },
+      { name: 'challenge', status: 'done', detail: `${paidAmount} USDC` },
+      {
+        name: 'policy',
+        status: 'done',
+        detail: `≤ ${formatStroops(demoPolicy.maxPerCallStroops)} / call · ${formatStroops(demoPolicy.remainingStroops)} left`,
+      },
+      {
+        name: 'sign',
+        status: receipt ? 'done' : 'failed',
+        detail: receipt ? `receipt ${String(receipt).slice(0, 18)}…` : 'no payment receipt',
+      },
+      { name: 'deliver', status: response.ok ? 'done' : 'failed', detail: String(response.status) },
+    ]
+    return context.json({
+      status: response.status,
+      body: parsedBody,
+      receipt: receipt ?? null,
+      policy: demoPolicy.snapshot(),
+      steps,
+      seller: { recipient, price: currentPrice, accountType: sellerAccount.kind === 'contract' ? 'passkey' : 'stellar_wallet' },
+    }, response.ok ? 200 : 502)
   } catch (error) {
-    return context.json({ error: (error as Error).message }, 502)
+    if (error instanceof BuyerPolicyError) {
+      return context.json({
+        error: `Buyer policy refused payment: ${error.message}`,
+        policy: demoPolicy?.snapshot(),
+      }, 422)
+    }
+    return context.json({
+      error: (error as Error).message,
+      policy: demoPolicy?.snapshot(),
+    }, 502)
   }
 })
 
@@ -214,75 +475,37 @@ app.get('/api/premium', async (context) => {
   )
 })
 
-const attachPaymentListener = (paymentInstance: NonNullable<typeof payments>) => {
-  paymentInstance.on('payment.success', (context) => {
-    const input = context.input
-    let route = '/api/premium'
-    if (input instanceof Request) {
-      route = new URL(input.url).pathname
-    }
-    receiptLog.insert({
-      challenge_id: String(context.challenge.id),
-      tx_hash: context.receipt.reference,
-      amount: formatUsdcAmount(context.request.amount ?? sellerStore.get()?.price ?? price),
-      currency: String(context.request.currency ?? 'USDC'),
-      recipient,
-      route,
-      http_method: input instanceof Request ? input.method : 'MCP',
-      network: networkId,
-      ledger: null,
-      fee_payer: null,
-      payer: null,
-      created_at: context.receipt.timestamp ?? new Date().toISOString(),
-    })
-  })
-}
-if (payments) attachPaymentListener(payments)
-
 app.route('/orbit', createConsole(receiptLog, {
   network: networkId,
   recipient,
   getRecipient: () => recipient,
   accountType: () => sellerStore.get()?.account_type ?? 'stellar_wallet',
-  credentialId: () => sellerStore.get()?.credential_id ?? null,
-  currency: 'USDC',
+  currency: TESTNET_USDC_CODE,
+  assetIssuer: TESTNET_USDC_ISSUER,
+  assetContract: TESTNET_USDC_SAC,
   explorerBase,
   getPrice: () => sellerStore.get()?.price ?? price,
-  verify: async (txHash: string) => {
-    const networkRpc = new rpc.Server('https://soroban-testnet.stellar.org')
-    const tx = await networkRpc.getTransaction(txHash)
-    return { status: tx.status, verified: tx.status === 'SUCCESS', ledger: tx.status === 'SUCCESS' ? tx.ledger : undefined }
+  getUsdcBalance: async (address: string) => ({
+    balance: formatStroops(await readSacBalance(address, TESTNET_USDC_SAC)),
+  }),
+  passkeyRelayerConfigured: () => relayerSettings().configured,
+  verify: async (txHash: string, receipt) => {
+    const inspected = await inspectStellarTransaction(txHash)
+    const verified = verifyReceiptTransaction(inspected, receipt)
+    if (verified.verified) {
+      receiptLog.updateVerification(txHash, {
+        ledger: inspected.ledger ?? null,
+        fee_payer: inspected.feePayer ?? null,
+        payer: inspected.from ?? null,
+        asset_issuer: TESTNET_USDC_ISSUER,
+        asset_contract: TESTNET_USDC_SAC,
+      })
+    } else if (inspected.ledger !== undefined) {
+      receiptLog.updateVerification(txHash, { ledger: inspected.ledger })
+    }
+    return verified
   },
 }))
-
-const formatUsdcAmount = (value: unknown) => {
-  const raw = String(value ?? price)
-  if (/^\d+$/.test(raw)) {
-    const atomic = BigInt(raw)
-    const whole = atomic / 10_000_000n
-    const fraction = (atomic % 10_000_000n).toString().padStart(7, '0').replace(/0+$/, '')
-    return fraction ? `${whole}.${fraction}` : whole.toString()
-  }
-  return raw
-}
-
-const TESTNET_USDC_ISSUER = 'GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5'
-const TESTNET_HORIZON = 'https://horizon-testnet.stellar.org'
-
-async function checkTestnetUsdcAccount(address: string, role: 'seller' | 'buyer') {
-  if (role === 'seller' && StrKey.isValidContract(address)) return { contract: address, balance: 'unknown' }
-  const response = await fetch(`${TESTNET_HORIZON}/accounts/${address}`, { signal: AbortSignal.timeout(10_000) })
-  if (response.status === 404) throw new Error(`${role} account ${address} does not exist on Stellar Testnet. Fund it with testnet XLM first.`)
-  if (!response.ok) throw new Error(`Could not check ${role} account on Stellar Testnet (Horizon ${response.status}).`)
-  const account = await response.json() as { balances?: Array<Record<string, unknown>> }
-  const usdc = (account.balances ?? []).find((balance) =>
-    balance.asset_type === 'credit_alphanum4' &&
-    balance.asset_code === 'USDC' &&
-    balance.asset_issuer === TESTNET_USDC_ISSUER,
-  )
-  if (!usdc) throw new Error(`${role} account ${address} is missing the USDC trustline for USDC:${TESTNET_USDC_ISSUER}. Add it in Stellar Testnet before running the live demo.`)
-  return usdc
-}
 
 const server = serve({ fetch: app.fetch, port, hostname: process.env.HOST ?? '127.0.0.1' })
 console.log(`Trajan-Orbit seller listening at http://${process.env.HOST ?? '127.0.0.1'}:${port}`)

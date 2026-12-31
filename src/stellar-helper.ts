@@ -53,8 +53,6 @@ export class StellarHelper {
     this.initialized = true
   }
 
-  isFreighterInstalled(): boolean { return true }
-
   async connectWallet(): Promise<string> {
     await this.ensureInit()
     const { StellarWalletsKit } = await import('@creit.tech/stellar-wallets-kit')
@@ -68,8 +66,15 @@ export class StellarHelper {
     }
   }
 
-  async addTrustline(code: string, issuer: string): Promise<{ hash: string; alreadyAdded: boolean }> {
+  async addTrustline(code: string, issuer: string, expectedAddress?: string): Promise<{ hash: string; alreadyAdded: boolean; address: string }> {
+    if (!this.publicKey || (expectedAddress && this.publicKey !== expectedAddress)) {
+      if (!expectedAddress) throw new Error('Connect a Stellar wallet before adding a trustline.')
+      await this.connectWallet()
+    }
     if (!this.publicKey) throw new Error('Connect a Stellar wallet before adding a trustline.')
+    if (expectedAddress && this.publicKey !== expectedAddress) {
+      throw new Error(`Connected wallet ${this.publicKey.slice(0, 6)}…${this.publicKey.slice(-4)} does not match the seller address ${expectedAddress.slice(0, 6)}…${expectedAddress.slice(-4)}. Connect the matching seller wallet.`)
+    }
     const mod = await import('@stellar/stellar-sdk')
     const sdk: any = (mod as any).default ?? mod
     const server = await this.getServer()
@@ -79,7 +84,7 @@ export class StellarHelper {
       balance.asset_code === code &&
       balance.asset_issuer === issuer,
     )
-    if (existing) return { hash: '', alreadyAdded: true }
+    if (existing) return { hash: '', alreadyAdded: true, address: this.publicKey }
 
     const asset = new sdk.Asset(code, issuer)
     const transaction = new sdk.TransactionBuilder(account, {
@@ -92,7 +97,7 @@ export class StellarHelper {
     const signedXdr = await this.signTransaction(transaction.toXDR())
     const signed = sdk.TransactionBuilder.fromXDR(signedXdr, this.networkPassphrase)
     const result = await server.submitTransaction(signed)
-    return { hash: result.hash, alreadyAdded: false }
+    return { hash: result.hash, alreadyAdded: false, address: this.publicKey }
   }
 
   async getBalance(publicKey: string): Promise<{ xlm: string; assets: Array<{ code: string; issuer: string; balance: string }> }> {

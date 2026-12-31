@@ -35,7 +35,7 @@ dialog{width:min(560px,calc(100vw - 32px));border:1px solid var(--border);border
   <div class="two">
     <div class="card"><h2>Your Stellar seller is ready when every step is green</h2>
       <ol class="steps">
-        <li id="s-address"><span class="mark">1</span><div><div class="title">Payments go to your Stellar address</div><div class="desc">A paid MPP Charge call settles in testnet USDC at this G-address.</div></div><span class="val" id="addressVal"></span></li>
+        <li id="s-address"><span class="mark">1</span><div><div class="title">Payments go to your Stellar address</div><div class="desc">A paid MPP Charge call settles in testnet USDC at this seller address (G-address or passkey C-address).</div></div><span class="val" id="addressVal"></span></li>
         <li id="s-price"><span class="mark">2</span><div><div class="title">Price per call</div><div class="desc">The buyer receives the USDC amount in the MPP 402 challenge.</div></div><span class="val" id="priceVal"></span></li>
         <li id="s-code" class="done"><span class="mark">3</span><div><div class="title">Stellar MPP is running</div><div class="desc">The server exposes a paid endpoint and verifies the SAC transfer.</div><pre>npm run dev
 npm run buyer</pre></div><span class="val">running</span></li>
@@ -61,7 +61,7 @@ npm run buyer</pre></div><span class="val">running</span></li>
     <div class="card"><h2>Cash out Stellar Testnet USDC</h2><p style="color:var(--muted)">Connect a passkey smart-account seller or a classic Varial G-wallet. Passkey transfers are signed with your passkey; classic transfers use a USDC trustline and a signed Horizon transaction.</p>
       <div class="actions"><button class="btn primary" id="connectWallet" type="button">Connect Varial</button><button class="btn" id="connectPasskey" type="button">Sign in with passkey</button><button class="btn" id="addTrustline" type="button">Add USDC trustline</button></div><span class="mono" id="walletAddress" style="margin-left:10px"></span>
       <form id="cashoutForm" style="margin-top:18px">
-        <div class="field"><label for="cashoutDestination">Destination G-address</label><input id="cashoutDestination" autocomplete="off" spellcheck="false" placeholder="G..." required></div>
+        <div class="field"><label for="cashoutDestination">Destination Stellar address (G... or C...)</label><input id="cashoutDestination" autocomplete="off" spellcheck="false" placeholder="G..." required></div>
         <div class="field"><label for="cashoutAmount">Amount (USDC)</label><input id="cashoutAmount" inputmode="decimal" placeholder="0.01" required></div>
         <div class="field"><label for="cashoutMemo">Memo (optional, 28 bytes max)</label><input id="cashoutMemo" maxlength="28" placeholder="invoice-123"></div>
         <button class="btn primary" id="sendCashout" type="submit">Review and send</button>
@@ -71,8 +71,8 @@ npm run buyer</pre></div><span class="val">running</span></li>
   </div>
 </section>
 <section id="tab-verify" class="hidden">
-  <div class="card"><h2>Verify a settled payment on Stellar Testnet</h2><p style="color:var(--muted)">Each receipt was emitted only after the Stellar MPP Charge server accepted settlement. Check transaction status against Stellar Testnet RPC, then inspect its transaction on Stellar Expert.</p>
-    <div class="tablewrap"><table><thead><tr><th>Transaction</th><th>Amount</th><th>RPC status</th><th>Action</th></tr></thead><tbody id="verifyRows"><tr><td colspan="4" class="empty">No receipts to verify yet.</td></tr></tbody></table></div>
+  <div class="card"><h2>Verify a settled payment on Stellar Testnet</h2><p style="color:var(--muted)">Each receipt was emitted only after the Stellar MPP Charge server accepted settlement. Orbit checks the settled transaction on Stellar Testnet RPC for status, recipient, amount, and USDC asset, then records the ledger and fee payer.</p>
+    <div class="tablewrap"><table><thead><tr><th>Transaction</th><th>Amount</th><th>Verification</th><th>Action</th></tr></thead><tbody id="verifyRows"><tr><td colspan="4" class="empty">No receipts to verify yet.</td></tr></tbody></table></div>
   </div>
 </section>
 </div>
