@@ -195,12 +195,15 @@ export async function createOrbitRuntime(options: OrbitRuntimeOptions = {}): Pro
     console.warn('[trajan-orbit] ORBIT_ADMIN_TOKEN is not set; state-changing setup, demo, and relayer endpoints are protected only by Origin checks.')
   }
 
-  const hasAdminAccess = (context: { req: { header: (name: string) => string | undefined } }) => {
-    if (!adminToken) return true
+  const hasMatchingAdminToken = (context: { req: { header: (name: string) => string | undefined } }) => {
+    if (!adminToken) return false
     const headerToken = context.req.header('x-orbit-admin-token')?.trim() ?? ''
     if (tokensMatch(headerToken, adminToken)) return true
     return tokensMatch(readCookie(context.req.header('cookie'), 'orbit_admin'), adminToken)
   }
+
+  const hasAdminAccess = (context: { req: { header: (name: string) => string | undefined } }) =>
+    !adminToken || hasMatchingAdminToken(context)
 
   const adminRequiredResponse = (context: { json: (body: unknown, status?: number) => Response }) =>
     context.json({
@@ -384,8 +387,11 @@ export async function createOrbitRuntime(options: OrbitRuntimeOptions = {}): Pro
   app.post('/api/setup/rotate-key', async (context) => {
     if (!hasValidOrigin(context)) return context.json({ error: 'origin mismatch' }, 403)
     if (!(await sellerStore.get())) return context.json({ error: 'Create the seller before rotating its API key.' }, 400)
-    if (!(await requireSellerKey(context))) {
-      return context.json({ error: 'Provide the current seller API key in Authorization: Bearer <key> or x-api-key.' }, 401)
+    const authorized = hasMatchingAdminToken(context) || await requireSellerKey(context)
+    if (!authorized) {
+      return context.json({
+        error: 'Provide the current seller API key in Authorization: Bearer <key> or x-api-key, or the hosted admin token.',
+      }, 401)
     }
     try {
       return context.json({ apiKey: await sellerStore.rotateKey() })

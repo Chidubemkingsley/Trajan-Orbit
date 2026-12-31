@@ -297,6 +297,27 @@ test('optional ORBIT_ADMIN_TOKEN protects setup, demo, and passkey proxy endpoin
     }))
     assert.equal(updated.status, 200)
 
+    const rotatedWithAdminToken = await handler.fetch(rewritten('/api/setup/rotate-key', {
+      method: 'POST',
+      headers: { ...originHeaders, 'x-orbit-admin-token': adminToken },
+    }))
+    assert.equal(rotatedWithAdminToken.status, 200)
+    const rotatedKey = (await rotatedWithAdminToken.json() as { apiKey: string }).apiKey
+    assert.match(rotatedKey, /^orbit_/)
+    assert.notEqual(rotatedKey, firstKey)
+    assert.equal((await handler.fetch(rewritten('/api/seller/me', {
+      headers: { authorization: `Bearer ${firstKey}` },
+    }))).status, 401)
+    assert.equal((await handler.fetch(rewritten('/api/seller/me', {
+      headers: { authorization: `Bearer ${rotatedKey}` },
+    }))).status, 200)
+
+    const rotateWithoutAuth = await handler.fetch(rewritten('/api/setup/rotate-key', {
+      method: 'POST',
+      headers: originHeaders,
+    }))
+    assert.equal(rotateWithoutAuth.status, 401)
+
     const resetMissing = await handler.fetch(rewritten('/api/setup/reset', {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...originHeaders },
@@ -331,7 +352,7 @@ test('optional ORBIT_ADMIN_TOKEN protects setup, demo, and passkey proxy endpoin
     assert.equal((await statusAfterReset.json() as { configured: boolean }).configured, false)
 
     const oldKeyAfterReset = await handler.fetch(rewritten('/api/seller/me', {
-      headers: { authorization: `Bearer ${firstKey}` },
+      headers: { authorization: `Bearer ${rotatedKey}` },
     }))
     assert.equal(oldKeyAfterReset.status, 401)
 
@@ -343,6 +364,7 @@ test('optional ORBIT_ADMIN_TOKEN protects setup, demo, and passkey proxy endpoin
     assert.equal(fresh.status, 201)
     const freshKey = (await fresh.json() as { apiKey: string }).apiKey
     assert.notEqual(freshKey, firstKey)
+    assert.notEqual(freshKey, rotatedKey)
 
     const demoMissing = await handler.fetch(rewritten('/api/demo/pay', {
       method: 'POST',

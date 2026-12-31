@@ -189,15 +189,21 @@ async function boot() {
   })
   $('rotateSellerKey').addEventListener('click', async () => {
     if (!confirm('The current API key stops working immediately. Continue?')) return
-    let key = currentApiKey
-    if (!key) key = window.prompt('Paste the current seller API key to authorize rotation:')?.trim() || ''
-    if (!key) { setMessage('Rotation requires the current seller API key.'); return }
+    const rotate = async (key?: string) => {
+      const headers: Record<string, string> = {}
+      if (key) headers.authorization = `Bearer ${key}`
+      const response = await adminFetch('/api/setup/rotate-key', { method: 'POST', headers })
+      const result = await response.json().catch(() => ({})) as { apiKey?: string; error?: string }
+      return { response, result }
+    }
     try {
-      const response = await adminFetch('/api/setup/rotate-key', {
-        method: 'POST',
-        headers: { authorization: `Bearer ${key}` },
-      })
-      const result = await response.json().catch(() => ({}))
+      let key = currentApiKey
+      let { response, result } = await rotate(key)
+      if (response.status === 401 && !key) {
+        key = window.prompt('Paste the current seller API key to authorize rotation:')?.trim() || ''
+        if (!key) { setMessage('Enter the admin token above or the current seller API key to rotate it.'); return }
+        ;({ response, result } = await rotate(key))
+      }
       if (response.ok && result.apiKey) {
         currentApiKey = result.apiKey
         $('sellerApiKey').textContent = result.apiKey
