@@ -37,6 +37,26 @@ test('seller setup generates a one-time API key and stores only its hash', async
   store.close()
   rmSync(directory, { recursive: true, force: true })
 })
+test('seller store reset removes the saved seller and allows a fresh key to be created', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'trajan-orbit-seller-reset-'))
+  const store = await createSellerStore(join(directory, 'receipts.db'))
+  const address = Keypair.random().publicKey()
+  const created = await store.create({ name: 'Seller', address, price: '0.01' })
+
+  assert.equal(await store.reset(), true)
+  assert.equal(await store.get(), undefined)
+  assert.equal(await store.verifyKey(created.apiKey), false)
+  assert.equal(await store.reset(), false)
+
+  const fresh = await store.create({ name: 'Fresh Seller', address, price: '0.01' })
+  assert.notEqual(fresh.apiKey, created.apiKey)
+  assert.equal(await store.verifyKey(created.apiKey), false)
+  assert.equal(await store.verifyKey(fresh.apiKey), true)
+
+  store.close()
+  rmSync(directory, { recursive: true, force: true })
+})
+
 test('seller passkey credentials are kept only for the same address and cleared for classic wallets', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'trajan-orbit-seller-cred-'))
   const store = await createSellerStore(join(directory, 'receipts.db'))

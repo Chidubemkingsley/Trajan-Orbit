@@ -278,6 +278,7 @@ test('optional ORBIT_ADMIN_TOKEN protects setup, demo, and passkey proxy endpoin
       body: setupBody,
     }))
     assert.equal(created.status, 201)
+    const firstKey = (await created.json() as { apiKey: string }).apiKey
 
     const updated = await handler.fetch(rewritten('/api/setup', {
       method: 'POST',
@@ -295,6 +296,53 @@ test('optional ORBIT_ADMIN_TOKEN protects setup, demo, and passkey proxy endpoin
       }),
     }))
     assert.equal(updated.status, 200)
+
+    const resetMissing = await handler.fetch(rewritten('/api/setup/reset', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...originHeaders },
+      body: JSON.stringify({ confirm: 'reset-seller' }),
+    }))
+    assert.equal(resetMissing.status, 401)
+
+    const resetWrongToken = await handler.fetch(rewritten('/api/setup/reset', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...originHeaders, 'x-orbit-admin-token': 'wrong-token' },
+      body: JSON.stringify({ confirm: 'reset-seller' }),
+    }))
+    assert.equal(resetWrongToken.status, 401)
+
+    const resetUnconfirmed = await handler.fetch(rewritten('/api/setup/reset', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...originHeaders, 'x-orbit-admin-token': adminToken },
+      body: JSON.stringify({}),
+    }))
+    assert.equal(resetUnconfirmed.status, 400)
+
+    const resetResponse = await handler.fetch(rewritten('/api/setup/reset', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...originHeaders, 'x-orbit-admin-token': adminToken },
+      body: JSON.stringify({ confirm: 'reset-seller' }),
+    }))
+    assert.equal(resetResponse.status, 200)
+    assert.equal((await resetResponse.json() as { reset: boolean; hadSeller: boolean }).hadSeller, true)
+
+    const statusAfterReset = await handler.fetch(rewritten('/api/setup/status'))
+    assert.equal(statusAfterReset.status, 200)
+    assert.equal((await statusAfterReset.json() as { configured: boolean }).configured, false)
+
+    const oldKeyAfterReset = await handler.fetch(rewritten('/api/seller/me', {
+      headers: { authorization: `Bearer ${firstKey}` },
+    }))
+    assert.equal(oldKeyAfterReset.status, 401)
+
+    const fresh = await handler.fetch(rewritten('/api/setup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...originHeaders, 'x-orbit-admin-token': adminToken },
+      body: setupBody,
+    }))
+    assert.equal(fresh.status, 201)
+    const freshKey = (await fresh.json() as { apiKey: string }).apiKey
+    assert.notEqual(freshKey, firstKey)
 
     const demoMissing = await handler.fetch(rewritten('/api/demo/pay', {
       method: 'POST',

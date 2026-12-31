@@ -211,6 +211,11 @@ export async function createSellerStore(
       return expected.length === actual.length && timingSafeEqual(expected, actual)
     },
 
+    async reset(): Promise<boolean> {
+      const result = await client.execute('DELETE FROM seller WHERE id = 1')
+      return Number(result.rowsAffected) > 0
+    },
+
     close() {
       client.close()
     },

@@ -167,6 +167,26 @@ async function boot() {
     } catch (error) { setMessage((error as Error).message || 'Seller setup failed.') }
   })
   $('copySellerKey').addEventListener('click', async () => { await navigator.clipboard.writeText($('sellerApiKey').textContent || ''); ;($('copySellerKey') as HTMLButtonElement).textContent = 'Copied' })
+  $('resetSeller').addEventListener('click', async () => {
+    if (!confirm('Reset the saved seller profile and revoke its API key? You can then create a fresh seller and receive a new key. Existing receipts are kept.')) return
+    const button = $('resetSeller') as HTMLButtonElement
+    button.disabled = true
+    try {
+      const response = await adminFetch('/api/setup/reset', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ confirm: 'reset-seller' }),
+      })
+      const result = await response.json().catch(() => ({})) as { error?: string }
+      if (!response.ok) {
+        setMessage(result.error || 'Could not reset the seller profile.')
+        if (response.status === 401) ($('adminToken') as HTMLInputElement).focus()
+        return
+      }
+      window.location.reload()
+    } catch (error) { setMessage((error as Error).message || 'Could not reset the seller profile.') }
+    finally { button.disabled = false }
+  })
   $('rotateSellerKey').addEventListener('click', async () => {
     if (!confirm('The current API key stops working immediately. Continue?')) return
     let key = currentApiKey

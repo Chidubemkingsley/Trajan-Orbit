@@ -369,6 +369,18 @@ export async function createOrbitRuntime(options: OrbitRuntimeOptions = {}): Pro
     }
   })
 
+  app.post('/api/setup/reset', async (context) => {
+    if (!hasValidOrigin(context)) return context.json({ error: 'origin mismatch' }, 403)
+    if (!hasAdminAccess(context)) return adminRequiredResponse(context)
+    const body = await context.req.json().catch(() => null) as { confirm?: string } | null
+    if (body?.confirm !== 'reset-seller') {
+      return context.json({ error: 'confirm: send {"confirm":"reset-seller"} to reset the saved seller profile.' }, 400)
+    }
+    const hadSeller = Boolean(await sellerStore.get())
+    if (hadSeller) await sellerStore.reset()
+    return context.json({ reset: true, hadSeller })
+  })
+
   app.post('/api/setup/rotate-key', async (context) => {
     if (!hasValidOrigin(context)) return context.json({ error: 'origin mismatch' }, 403)
     if (!(await sellerStore.get())) return context.json({ error: 'Create the seller before rotating its API key.' }, 400)
