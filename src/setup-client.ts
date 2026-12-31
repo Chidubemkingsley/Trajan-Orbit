@@ -22,7 +22,6 @@ const setMessage = (text: string) => { const node = $('setupMessage'); node.text
 syncAdminToken()
 
 let passkeyRelayerConfigured: boolean | null = null
-let adminTokenRequired = false
 let currentApiKey = ''
 
 async function connectWallet() {
@@ -51,24 +50,11 @@ async function boot() {
       passkeyRelayerConfigured = status.passkeyRelayerConfigured
     }
     if (status.adminTokenRequired) {
-      adminTokenRequired = true
       $('adminTokenField').classList.remove('hidden')
       const field = $('adminToken') as HTMLInputElement
-      const statusHint = $('adminTokenStatus')
       const stored = getAdminToken()
-      if (stored) statusHint.textContent = 'A saved admin token is present in this browser (hidden). Type a new token to replace it or clear it.'
-      field.addEventListener('input', () => {
-        setAdminToken(field.value)
-        statusHint.textContent = field.value.trim()
-          ? 'Admin token updated in this browser.'
-          : 'Saved admin token cleared from this browser.'
-      })
-      $('clearAdminToken').addEventListener('click', () => {
-        setAdminToken('')
-        field.value = ''
-        statusHint.textContent = 'Saved admin token cleared from this browser.'
-        setMessage('Saved admin token cleared. Enter the current ORBIT_ADMIN_TOKEN above to use protected actions.')
-      })
+      if (stored) field.value = stored
+      field.addEventListener('input', () => setAdminToken(field.value))
     }
     if (status.configured) {
       ;($('sellerName') as HTMLInputElement).value = status.name
@@ -213,14 +199,9 @@ async function boot() {
     try {
       let key = currentApiKey
       let { response, result } = await rotate(key)
-      if (response.status === 401 && !key && adminTokenRequired) {
-        setMessage('Admin token was rejected. Enter the current ORBIT_ADMIN_TOKEN above (or clear the saved token and re-enter it), then try Rotate key again.')
-        ;($('adminToken') as HTMLInputElement).focus()
-        return
-      }
       if (response.status === 401 && !key) {
         key = window.prompt('Paste the current seller API key to authorize rotation:')?.trim() || ''
-        if (!key) { setMessage('Enter the current seller API key to rotate it.'); return }
+        if (!key) { setMessage('Enter the admin token above or the current seller API key to rotate it.'); return }
         ;({ response, result } = await rotate(key))
       }
       if (response.ok && result.apiKey) {

@@ -36,7 +36,7 @@ export function setAdminToken(token: string): void {
     const secure = window.location.protocol === 'https:' ? '; Secure' : ''
     document.cookie = value
       ? `${COOKIE_NAME}=${encodeURIComponent(value)}; Path=/; SameSite=Strict; Max-Age=31536000${secure}`
-      : `${COOKIE_NAME}=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Strict; Max-Age=0${secure}`
+      : `${COOKIE_NAME}=; Path=/; SameSite=Strict; Max-Age=0${secure}`
   } catch {}
 }
 
