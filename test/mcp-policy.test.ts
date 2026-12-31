@@ -240,6 +240,33 @@ test('MCP policy wrapper fails closed on receipts without authorization or missi
   assert.equal(policy.spent, 0n)
 })
 
+test('MCP policy wrapper rejects malformed or unsuccessful receipts without recording spend', async () => {
+  const invalidReceipts = [
+    { method: 'stellar', status: 'failed', timestamp: '2026-12-29T12:00:00.000Z', reference: hash },
+    { method: 'stellar', status: 'success', timestamp: '2026-12-29T12:00:00.000Z' },
+    { method: 'stellar', status: 'success', timestamp: '2026-12-29T12:00:00.000Z', reference: '   ' },
+    { method: 'tempo', status: 'success', timestamp: '2026-12-29T12:00:00.000Z', reference: hash },
+  ]
+  for (const receipt of invalidReceipts) {
+    const policy = new BuyerPolicy(policyOptions)
+    const challenge = makeChallenge()
+    const method = makeMethod([challenge])
+    const mock = makeClient({
+      challenge,
+      retryResult: {
+        content: [{ type: 'text', text: 'paid result' }],
+        _meta: { [Mcp.receiptMetaKey]: receipt },
+      },
+    })
+    const paid = wrapMcpClientWithPolicy(mock.client, policy, buyer, 'pull', { method: method.method })
+    await assert.rejects(
+      () => paid.callTool({ name: 'word_count', arguments: {} }),
+      (error: unknown) => error instanceof BuyerPolicyError && /malformed or unsuccessful payment receipt/.test(error.message),
+    )
+    assert.equal(policy.spent, 0n)
+  }
+})
+
 test('MCP policy wrapper leaves budget untouched when credential creation or retry fails', async () => {
   const policy = new BuyerPolicy(policyOptions)
   const challenge = makeChallenge()

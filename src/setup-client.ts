@@ -102,7 +102,8 @@ async function boot() {
     const button = $('connectPasskeySeller') as HTMLButtonElement
     button.disabled = true
     try {
-      const result = await passkeyKit.connectWallet({ prompt: true })
+      ;(document.getElementById('credentialId') as HTMLInputElement).value = ''
+      const result = await passkeyKit.connectWallet({ prompt: true, fresh: true })
       if (!result?.contractId) throw new Error('No passkey smart seller account was found.')
       ;($('sellerAddress') as HTMLInputElement).value = result.contractId
       ;($('sellerAddress') as HTMLInputElement).readOnly = true

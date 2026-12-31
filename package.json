@@ -19,8 +19,9 @@
     "init": "node --import tsx src/cli.ts init",
     "test": "node --import tsx --test test/*.test.ts",
     "test:e2e": "node --env-file-if-exists=.env --import tsx src/e2e.ts",
-    "build": "tsc -p tsconfig.json && npm run bundle:browser",
+    "build": "tsc -p tsconfig.json && npm run bundle:browser && npm run copy:assets",
     "bundle:browser": "esbuild src/setup-client.ts src/demo-client.ts src/console-client.ts --bundle --format=esm --platform=browser --target=es2022 --outdir=dist",
+    "copy:assets": "node -e \"const fs=require('node:fs'); for (const file of ['landing.html','setup.html','demo.html','console.html']) fs.copyFileSync('src/'+file,'dist/'+file)\"",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "setup:testnet": "node --import tsx src/setup-testnet.ts",
     "doctor": "node --env-file-if-exists=.env --import tsx src/doctor.ts"

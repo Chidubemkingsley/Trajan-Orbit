@@ -80,7 +80,7 @@ To create buyer/seller keypairs funded with testnet XLM automatically, run `npm 
 | `RECEIPT_DB` | SQLite seller profile and receipt database, defaults to `.trajan-orbit/receipts.db`. |
 | `SELLER_URL` | Buyer URL, defaults to `http://127.0.0.1:3001/api/premium`. |
 | `BUYER_ALLOWED_URLS` | Comma-separated buyer URL allowlist; defaults to `SELLER_URL`. |
-| `BUYER_ALLOWED_RECIPIENT` / `BUYER_ALLOWED_RECIPIENTS` | Comma-separated allowed seller recipients (G- or C-addresses); defaults to `STELLAR_RECIPIENT`. |
+| `BUYER_ALLOWED_RECIPIENT` / `BUYER_ALLOWED_RECIPIENTS` | Comma-separated allowed seller recipients (G- or C-addresses); explicit values override the saved seller profile. Otherwise buyers default to the seller address in `RECEIPT_DB`, then `STELLAR_RECIPIENT`. |
 | `BUYER_ALLOWED_TOOLS` | Comma-separated MCP tool allowlist; MCP buyers default to `word_count`. |
 | `BUYER_MAX_PER_CALL` | Buyer per-call USDC cap; defaults to `0.05`. |
 | `BUYER_TASK_BUDGET` | Buyer total task USDC budget; defaults to `0.10`. |
@@ -95,6 +95,7 @@ To create buyer/seller keypairs funded with testnet XLM automatically, run `npm 
 
 - `src/server.ts`: Hono paid endpoint, embedded deterministic buyer endpoint with policy checks, setup/rotation API, seller API-key endpoints, passkey relayer proxy, MPP charge settlement, and receipt recording.
 - `src/policy.ts`: buyer spend policy (network/asset validation, recipient and tool/URL allowlists, per-call and task budget) and challenge authorization.
+- `src/buyer-config.ts`: resolves the default buyer recipient from the saved seller profile unless env explicitly pins one.
 - `src/stellar-tx.ts`: Stellar Testnet RPC transaction inspection, SEP-41 transfer verification, and account/contract readiness checks.
 - `src/receipt-recording.ts`: builds receipts from MPP payment events and enriches them with on-chain payer/ledger/fee payer/asset metadata.
 - `src/relayer.ts`: validates passkey relayer payloads and normalizes OpenZeppelin Channels responses for Smart Account Kit.

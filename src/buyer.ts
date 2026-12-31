@@ -2,6 +2,7 @@ import { stellar } from '@stellar/mpp/charge/client'
 import { Keypair } from '@stellar/stellar-sdk'
 import { Mppx } from 'mppx/client'
 import { createBuyerPolicy, type AuthorizedPayment } from './policy.js'
+import { buyerRecipientPolicyOption } from './buyer-config.js'
 
 const secret = process.env.STELLAR_SECRET
 const sellerUrl = process.env.SELLER_URL ?? 'http://127.0.0.1:3001/api/premium'
@@ -13,6 +14,7 @@ if (!secret || !secret.startsWith('S')) {
 
 const keypair = Keypair.fromSecret(secret)
 const policy = createBuyerPolicy({
+  ...buyerRecipientPolicyOption(),
   allowedUrls: process.env.BUYER_ALLOWED_URLS
     ? process.env.BUYER_ALLOWED_URLS.split(',').map((entry) => entry.trim()).filter(Boolean)
     : [sellerUrl],

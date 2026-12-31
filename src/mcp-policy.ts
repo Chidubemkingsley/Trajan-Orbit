@@ -18,6 +18,15 @@ export type PaidMcpResult = {
 
 type PendingCharge = { amountStroops: bigint; recipient: string }
 
+const isValidPaidReceipt = (receipt: unknown): receipt is McpReceipt => {
+  if (typeof receipt !== 'object' || receipt === null) return false
+  const candidate = receipt as Record<string, unknown>
+  return candidate.method === 'stellar' &&
+    candidate.status === 'success' &&
+    typeof candidate.reference === 'string' &&
+    candidate.reference.trim().length > 0
+}
+
 export type McpChargeMethod = {
   name: string
   intent: string
@@ -62,16 +71,15 @@ export function wrapMcpClientWithPolicy<T extends object>(
     pending = null
     try {
       const result = await paid.callTool(params)
-      if (result.receipt) {
+      if (result.receipt !== undefined) {
+        if (!isValidPaidReceipt(result.receipt)) {
+          throw new BuyerPolicyError('MCP server returned a malformed or unsuccessful payment receipt.')
+        }
         const charged = getPending()
         if (!charged) {
           throw new BuyerPolicyError('Server returned a payment receipt without a buyer-policy authorization.')
         }
-        policy.recordSpend(
-          charged.amountStroops,
-          typeof result.receipt.reference === 'string' ? result.receipt.reference : undefined,
-          charged.recipient,
-        )
+        policy.recordSpend(charged.amountStroops, result.receipt.reference, charged.recipient)
         return result
       }
       if (getPending()) {
