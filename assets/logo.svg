@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Trajan-Orbit logo">
+  <defs>
+    <mask id="orbit-gap">
+      <rect width="1024" height="1024" fill="#fff"/>
+      <circle cx="512" cy="512" r="215" fill="#000"/>
+    </mask>
+  </defs>
+
+  <rect width="1024" height="1024" rx="224" fill="#F4F3EF"/>
+
+  <g transform="rotate(-28 512 512)">
+    <ellipse cx="512" cy="512" rx="342" ry="118" fill="none" stroke="#6B7CFF" stroke-width="46" stroke-linecap="round" mask="url(#orbit-gap)"/>
+    <circle cx="842" cy="488" r="31" fill="#121418" stroke="#F4F3EF" stroke-width="10"/>
+  </g>
+
+  <circle cx="512" cy="512" r="154" fill="#121418"/>
+  <circle cx="512" cy="512" r="54" fill="none" stroke="#6B7CFF" stroke-width="18"/>
+</svg>
