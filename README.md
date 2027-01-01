@@ -4,6 +4,16 @@ Trajan-Orbit is a Stellar-only pay-per-call seller and agent demo. The supported
 
 It runs locally on Node.js with SQLite/libSQL, and deploys to Vercel with the same seller setup, buyer policy, HTTP and MCP paid calls, receipt verification/CSV, passkey relayer/cash-out, and durable replay protection. Hosted persistence and replay state use a Turso/libSQL database.
 
+## What problem it solves
+
+Trajan-Orbit solves the problem of **getting paid for API/tool usage when the buyer is an AI agent, not a human**.
+
+- **For sellers / builders:** no subscriptions, invoices, signup accounts, or manual checkout. Turn an API or MCP tool into a paid endpoint priced in USDC. The agent pays automatically when it hits a `402 Payment Required` challenge. Sellers get receipts, on-chain verification, CSV export, and cash-out.
+- **For AI agents / buyers:** agents can buy API responses programmatically instead of needing a human with a credit card. Built-in spend policy checks the allowed network, USDC asset, recipient, tool/URL, per-call cap, and task budget before signing. Works for HTTP APIs (`/api/premium`) and MCP tools (`/mcp`).
+- **In plain terms:** an AI agent can say *“I need this result now”*, pay a tiny USDC charge automatically, and receive the result — while the seller has proof of payment and the agent stays within its budget.
+
+Current scope: **Stellar Testnet demo** using the official Stellar MPP Charge flow and Testnet USDC. Mainnet is not enabled yet.
+
 ## Independent pages
 
 - `/` — product landing page; no setup form or agent execution controls.
